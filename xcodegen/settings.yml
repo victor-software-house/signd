@@ -31,6 +31,7 @@ settings:
     # One directory shared by every checkout and worktree of a machine, which the
     # CI caches at the same path. Source: swift-build, `WorkspaceContext.swift`,
     # where `COMPILATION_CACHE_CAS_PATH` is one of the cache directory macros.
+    # Package targets take these three from the xcodebuild command line instead.
     COMPILATION_CACHE_CAS_PATH: $(HOME)/Library/Caches/CompilationCache.noindex
     # A script phase that reads or writes a file it does not declare as an input
     # or output fails the build. Source: Xcode 14 release notes, "Build System",

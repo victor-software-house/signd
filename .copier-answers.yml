@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; edit with `copier update --data`.
-_commit: v0.0.130
+_commit: v0.0.154
 _src_path: https://github.com/victor-software-house/templates.git
 build_os: macos
 ci_extra_tasks:
@@ -10,11 +10,11 @@ default_branch: main
 generated_paths:
 - Sources/SigndCLI/Version.swift
 github_owner: victor-software-house
+layer: whole
 linux_image: ubuntu-26.04
 macos_image: macos-27
 merge_queue: true
 merge_queue_cancel_lower: true
-mise_version: 2026.11.10
 pieces:
 - hooks
 - lint_markdown
