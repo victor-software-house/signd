@@ -86,44 +86,11 @@ jobs:
           # private repository, so its checkout takes the whole history.
           # The '0' is a string, so the || does not drop it.
           fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
-      - name: Detect changed paths
-        id: filter
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        with:
-          list-files: json
-          filters: |
-            all:
-              - '**'
-            docs:
-              - '*.md'
-              - 'docs/**'
-              - 'openspec/**'
-              - 'tasks.yaml'
-              - '.changeset/*.md'
       - name: Decide whether to build
         id: scope
-        shell: bash
-        env:
-          ALL: ${{ steps.filter.outputs.all_count }}
-          DOCS: ${{ steps.filter.outputs.docs_count }}
-          DOCS_FILES: ${{ steps.filter.outputs.docs_files }}
-        run: |
-          build=false
-          if [ "$ALL" != "$DOCS" ]; then
-            build=true
-          else
-            while IFS= read -r file; do
-              # A source spells the file's path from the root, as a test run
-              # there does, or a relative path that climbs to the root and ends
-              # in it.
-              if git grep -qF -e "/$file\"" -e "\"$file\"" -e "\"./$file\"" -- '*.swift'; then
-                echo "A source reads $file, so the build reads it."
-                build=true
-                break
-              fi
-            done < <(jq -r '.[]' <<<"$DOCS_FILES")
-          fi
-          echo "build=$build" >>"$GITHUB_OUTPUT"
+        uses: victor-software-house/actions/build-scope@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
+        with:
+          swift: true
 
   build:
     name: Build and test
@@ -149,7 +116,15 @@ jobs:
       pull-requests: read
       # The mise action exchanges the job's token for the release mirror's.
       id-token: write
+    env:
+      # The Xcode of the macOS image, from the label table. A version the image
+      # lacks fails the first step, which names its path.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      - name: Show the Xcode and Swift versions
+        run: |
+          xcodebuild -version
+          swift --version
       - name: Check out repository
         timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,11 +132,11 @@ jobs:
           persist-credentials: false
       - name: Install locked tools
         timeout-minutes: 5
-        uses: victor-software-house/actions/mise@6243d0aec17b8d3eb664b6cf5162bfb5ef7990c3 # main, 2026-11-18
+        uses: victor-software-house/actions/mise@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
         with:
           mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
           mirror-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
-          version: 2026.11.10
+          version: 2026.11.15
           # Only a run on the default branch writes the tools cache, as with
           # the build caches below.
           # A pull request or a merge group adds no entry of its own.
@@ -294,11 +269,11 @@ jobs:
       # mise installs each task's tools as the task runs.
       - name: Install mise
         timeout-minutes: 5
-        uses: victor-software-house/actions/mise@6243d0aec17b8d3eb664b6cf5162bfb5ef7990c3 # main, 2026-11-18
+        uses: victor-software-house/actions/mise@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
         with:
           mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
           mirror-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
-          version: 2026.11.10
+          version: 2026.11.15
           install: "false"
           # Only a run on the default branch writes the tools cache, as in the
           # build.
@@ -327,17 +302,9 @@ jobs:
       actions: write
     steps:
       - name: Delete the superseded entries
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for prefix in swift- xcode-cas-; do
-            gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$prefix" \
-              --limit 100 --json id,createdAt --jq 'sort_by(.createdAt) | reverse | .[1:][].id' |
-              while IFS= read -r id; do
-                gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
-              done
-          done
+        uses: victor-software-house/actions/prune-caches@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
+        with:
+          prefixes: swift- xcode-cas-
 
   # The one check a ruleset requires: it reports on every pull request and
   # merge queue run. It fails when the build or the repository checks failed or
@@ -353,7 +320,7 @@ jobs:
     permissions:
       actions: read
     steps:
-      - uses: victor-software-house/actions/verify-jobs@6243d0aec17b8d3eb664b6cf5162bfb5ef7990c3 # main, 2026-11-18
+      - uses: victor-software-house/actions/verify-jobs@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
         with:
           needs: ${{ toJSON(needs) }}
           jobs: "build checks"
