@@ -330,6 +330,8 @@ private func openDescriptorCount() -> Int {
 private func identitiesReplyType(socketPath: String) -> UInt8? {
     guard let fd = connectToAgent(socketPath: socketPath) else { return nil }
     defer { close(fd) }
+    var timeout = timeval(tv_sec: 1, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
     var request = Data()
     request.appendString(Data([MessageType.requestIdentities.rawValue]))
