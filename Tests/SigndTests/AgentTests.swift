@@ -307,6 +307,7 @@ private func timeSignatures(socketPath: String, blob: Data, count: Int) -> [Dura
 /// Connects to the agent's Unix socket and returns the descriptor, or nil when the connection fails.
 private func connectToAgent(socketPath: String) -> Int32? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return nil }
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
     withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(socketPath.utf8)) }
@@ -332,13 +333,21 @@ private func identitiesReplyType(socketPath: String) -> UInt8? {
 
     var request = Data()
     request.appendString(Data([MessageType.requestIdentities.rawValue]))
-    guard request.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == request.count else { return nil }
+    let written = request.withUnsafeBytes { bytes in
+        var result: Int
+        repeat {
+            result = write(fd, bytes.baseAddress, bytes.count)
+        } while result < 0 && errno == EINTR
+        return result
+    }
+    guard written == request.count else { return nil }
 
     func readAll(_ count: Int) -> Data? {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: count)
         while data.count < count {
             let n = read(fd, &buffer, count - data.count)
+            if n < 0, errno == EINTR { continue }
             guard n > 0 else { return nil }
             data.append(contentsOf: buffer[0..<n])
         }
@@ -387,6 +396,18 @@ private func identitiesReplyType(socketPath: String) -> UInt8? {
             }
         }
 
+        // The kernel listen queue and any accept backoff from the burst may still be draining.
+        // Wait until the server answers a fresh request before counting open descriptors.
+        var reply: UInt8?
+        for _ in 0..<100 {
+            reply = await withCheckedContinuation { continuation in
+                DispatchQueue.global().async { continuation.resume(returning: identitiesReplyType(socketPath: path)) }
+            }
+            if reply != nil || !FileManager.default.fileExists(atPath: path) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(reply == MessageType.identitiesAnswer.rawValue)
+
         // The server closes each dropped connection on its event loop, after the clients are gone.
         let margin = 16
         var after = openDescriptorCount()
@@ -395,10 +416,5 @@ private func identitiesReplyType(socketPath: String) -> UInt8? {
             after = openDescriptorCount()
         }
         #expect(after <= before + margin, "\(before) descriptors were open before the clients, \(after) after")
-
-        let reply = await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { continuation.resume(returning: identitiesReplyType(socketPath: path)) }
-        }
-        #expect(reply == MessageType.identitiesAnswer.rawValue)
     }
 }
