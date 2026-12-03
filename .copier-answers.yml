@@ -1,9 +1,8 @@
 # Changes here will be overwritten by Copier; edit with `copier update --data`.
-_commit: v0.0.154
+_commit: v0.0.175
 _src_path: https://github.com/victor-software-house/templates.git
 build_os: macos
-ci_extra_tasks:
-- ci:e2e
+ci_extra_tasks: []
 ci_runner: github-hosted
 ci_secrets: []
 default_branch: main
@@ -15,6 +14,7 @@ linux_image: ubuntu-26.04
 macos_image: macos-27
 merge_queue: true
 merge_queue_cancel_lower: true
+mise_experimental: true
 pieces:
 - hooks
 - lint_markdown
@@ -33,6 +33,16 @@ platforms:
 project: swift-package
 prose_fail_level: suggestion
 repository_visibility: public
+verify_tasks:
+-   name: Repo checks
+    runner: ubuntu-26.04
+    task: check:repo
+-   name: Unit tests
+    task: test
+-   name: App build
+    task: app
+-   name: E2E
+    task: ci:e2e
 verify_timeout: 15
 workflow_policy:
 - drafts

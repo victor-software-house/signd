@@ -15,7 +15,7 @@ indent_style = space
 indent_size = 2
 switch_case_indent = true
 
-# taplo, which defaults to two spaces and 80 columns
+# tombi, from tombi.toml
 [*.toml]
 indent_style = space
 indent_size = 2

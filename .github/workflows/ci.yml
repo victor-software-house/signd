@@ -53,9 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: ${{ github.workflow_ref }}
-        run: |
-          workflow=${WORKFLOW%@*}
-          gh workflow run "${workflow##*/}" --repo "$REPOSITORY" --ref main
+        run: gh workflow run "$(basename "${WORKFLOW%@*}")" --repo "$REPOSITORY" --ref main
 
   # Whether a pull request changes anything the build reads. Documentation is
   # the root's Markdown files, docs/, and openspec/. A documentation file
@@ -75,25 +73,26 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      scope: ${{ steps.scope.outputs.scope }}
       build: ${{ steps.scope.outputs.build }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A merge group diffs with git from its base commit.
-          # A job with no credentials cannot fetch that commit later in a
-          # private repository, so its checkout takes the whole history.
+          # A pull request needs HEAD^1 to inspect manifest diffs.
+          # A merge group diffs with git from its base commit, so a private
+          # repository's checkout takes the whole history there.
           # The '0' is a string, so the || does not drop it.
-          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
       - name: Decide whether to build
         id: scope
-        uses: victor-software-house/actions/build-scope@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
+        uses: victor-software-house/actions/build-scope@25b3b3835d5dd29be9c32049ffac77fc6b9d4949 # main, 2026-12-03
         with:
           swift: true
 
   build:
-    name: Build and test
+    name: ${{ matrix.task.name || matrix.task.task || matrix.task }}
     needs: changes
     # A documentation-only pull request or merge group skips the build, and
     # the checks job below runs the repository checks instead.
@@ -103,8 +102,21 @@ jobs:
     if: >-
       ${{ !cancelled() && !github.event.pull_request.draft
       && needs.changes.outputs.build != 'false' && github.event_name != 'schedule' }}
-    runs-on: xcode-27
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        task:
+          - task: check:repo
+            name: "Repo checks"
+            runner: "ubuntu-26.04"
+          - task: test
+            name: "Unit tests"
+          - task: app
+            name: "App build"
+          - task: ci:e2e
+            name: "E2E"
+    runs-on: ${{ matrix.task.runner || 'xcode-27' }}
+    timeout-minutes: 30
     outputs:
       cache-saved: >-
         ${{ steps.cache_save.outcome == 'success'
@@ -116,13 +128,13 @@ jobs:
       pull-requests: read
       # The mise action exchanges the job's token for the release mirror's.
       id-token: write
-    env:
-      # The Xcode of the macOS image, from the label table. A version the image
-      # lacks fails the first step, which names its path.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - name: Show the Xcode and Swift versions
+        if: runner.os == 'macOS'
+        shell: bash
         run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >>"$GITHUB_ENV"
+          export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
           xcodebuild -version
           swift --version
       - name: Check out repository
@@ -132,11 +144,11 @@ jobs:
           persist-credentials: false
       - name: Install locked tools
         timeout-minutes: 5
-        uses: victor-software-house/actions/mise@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
+        uses: victor-software-house/actions/mise@25b3b3835d5dd29be9c32049ffac77fc6b9d4949 # main, 2026-12-03
         with:
           mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
           mirror-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
-          version: 2026.11.15
+          version: 2026.11.16
           # Only a run on the default branch writes the tools cache, as with
           # the build caches below.
           # A pull request or a merge group adds no entry of its own.
@@ -190,6 +202,7 @@ jobs:
       # build.
       - name: Restore Xcode's compilation cache
         id: compilation
+        if: runner.os == 'macOS'
         continue-on-error: true
         timeout-minutes: 5
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -200,16 +213,18 @@ jobs:
             ${{ github.run_id }}-${{ github.run_attempt }}"
           restore-keys: "xcode-cas-${{ runner.os }}-${{ runner.arch }}-\
             ${{ steps.toolchain.outputs.version }}-"
-      - name: Run check
+      - name: Verify
         timeout-minutes: 15
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: mise run check
-      - name: Run ci:e2e
-        timeout-minutes: 15
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise run ci:e2e
+          VERIFY_TASK: ${{ matrix.task.task || matrix.task }}
+        shell: bash
+        run: |
+          if [ -z "$VERIFY_TASK" ] || [ "$VERIFY_TASK" = "Object" ]; then
+            echo "::error::verify_tasks shard requires a non-empty task" >&2
+            exit 1
+          fi
+          mise run "$VERIFY_TASK"
       # Only a run on the default branch saves.
       # A pull request, a merge group and a run on another branch restore and
       # never write. No entry that another run restores therefore comes from
@@ -224,7 +239,12 @@ jobs:
       # here would also read the checkouts the build left in .build.
       - name: Save the SwiftPM and build caches
         id: cache_save
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: >-
+          ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          && contains(
+            fromJSON('["Repo checks", "Unit tests"]'),
+            matrix.task.name || matrix.task.task || matrix.task
+          ) }}
         continue-on-error: true
         timeout-minutes: 5
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -236,7 +256,13 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Save Xcode's compilation cache
         id: compilation_save
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: >-
+          ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          && runner.os == 'macOS'
+          && contains(
+            fromJSON('["Repo checks", "Unit tests"]'),
+            matrix.task.name || matrix.task.task || matrix.task
+          ) }}
         continue-on-error: true
         timeout-minutes: 5
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -269,11 +295,11 @@ jobs:
       # mise installs each task's tools as the task runs.
       - name: Install mise
         timeout-minutes: 5
-        uses: victor-software-house/actions/mise@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
+        uses: victor-software-house/actions/mise@25b3b3835d5dd29be9c32049ffac77fc6b9d4949 # main, 2026-12-03
         with:
           mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
           mirror-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
-          version: 2026.11.15
+          version: 2026.11.16
           install: "false"
           # Only a run on the default branch writes the tools cache, as in the
           # build.
@@ -286,7 +312,7 @@ jobs:
   # A run on the default branch that saved therefore leaves one entry of each
   # cache. This job deletes the older ones, newest kept.
   #
-  # Only a run on the default branch saves, so cache-saved is true only there.
+  # Only a run on the default branch saves shared caches.
   # Only such a run needs the permission to delete.
   # Changes skips on a dispatch and on the daily refresh, the runs that save.
   # !cancelled() keeps that skip from skipping this job too.
@@ -295,14 +321,15 @@ jobs:
     needs: build
     if: >-
       ${{ !cancelled() && !github.event.pull_request.draft
-      && needs.build.outputs.cache-saved == 'true' }}
+      && needs.build.result == 'success'
+      && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 3
     permissions:
       actions: write
     steps:
       - name: Delete the superseded entries
-        uses: victor-software-house/actions/prune-caches@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
+        uses: victor-software-house/actions/prune-caches@25b3b3835d5dd29be9c32049ffac77fc6b9d4949 # main, 2026-12-03
         with:
           prefixes: swift- xcode-cas-
 
@@ -320,7 +347,7 @@ jobs:
     permissions:
       actions: read
     steps:
-      - uses: victor-software-house/actions/verify-jobs@1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff # main, 2026-11-26
+      - uses: victor-software-house/actions/verify-jobs@25b3b3835d5dd29be9c32049ffac77fc6b9d4949 # main, 2026-12-03
         with:
           needs: ${{ toJSON(needs) }}
           jobs: "build checks"
