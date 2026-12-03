@@ -109,10 +109,10 @@ jobs:
           - task: check:repo
             name: "Repo checks"
             runner: "ubuntu-26.04"
-          - task: app
-            name: "App build"
           - task: test
             name: "Unit tests"
+          - task: app
+            name: "App build"
           - task: ci:e2e
             name: "E2E"
     runs-on: ${{ matrix.task.runner || 'xcode-27' }}
@@ -242,7 +242,7 @@ jobs:
         if: >-
           ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
           && contains(
-            fromJSON('["Repo checks", "App build"]'),
+            fromJSON('["Repo checks", "Unit tests"]'),
             matrix.task.name || matrix.task.task || matrix.task
           ) }}
         continue-on-error: true
@@ -260,7 +260,7 @@ jobs:
           ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
           && runner.os == 'macOS'
           && contains(
-            fromJSON('["Repo checks", "App build"]'),
+            fromJSON('["Repo checks", "Unit tests"]'),
             matrix.task.name || matrix.task.task || matrix.task
           ) }}
         continue-on-error: true
