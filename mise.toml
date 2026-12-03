@@ -1,18 +1,24 @@
 # The latest stable mise is the floor; CI pins the same version.
-min_version = "2026.11.15"
+min_version = "2026.11.16"
 
 [settings]
 # Every tool comes from the locks, whether a config file, a task or the command
 # line needs it. A tool with no entry fails instead of being looked up.
 locked = true
-# mise loads git:: task includes, and runs [deps] providers, only in
-# experimental mode.
+# mise loads monorepo task discovery, git:: task includes, and [deps] providers
+# only in experimental mode.
 experimental = true
 lockfile = true
 # The platforms CI and contributors use, from the platforms answer. Without
 # it, mise install fills every tool up to the platforms any tool already
 # records, and rewrites the locks.
 lockfile_platforms = ["linux-x64", "macos-arm64"]
+
+[settings.task]
+# Keep user-global tasks out of repository task listings.
+ls_global = false
+# Require explicit usage specs instead of inferring them from run text.
+disable_spec_from_run_scripts = true
 
 # Every tool this root declares must match mise.lock or mise.<env>.lock.
 [tool_config]
@@ -23,13 +29,7 @@ locked = true
 # Add pinned git:: catalogs after it.
 [task_config]
 includes = [
-  # Pinned git:: catalogs follow mise-tasks.
   "mise-tasks",
-  # specs:budget, from the tasks-specs package at its digest.
-  """oci::ghcr.io/victor-software-house/tasks-specs@sha256:\
-    9dbe200899e239236d98a88416e1c78fe60e7d06343bc40fa52665e8f7102f0e""",
-  # template:check, template:off, and template:on, at actions main, 2026-11-26.
-  "git::https://github.com/victor-software-house/actions.git//tasks/template.toml?ref=1c7fb4ca1e0acfffa1af42cf289e7ccb74588bff",
   # The q task (qctl v0.7.0), pinned by commit because a tag can move.
   "git::https://github.com/victor-software-house/qctl.git//tasks/q?ref=ea9e838d7af20683930156dee9fdf16cebee5fcb",
   # The ver task (verctl v0.8.5), pinned by commit because a tag can move.
@@ -64,11 +64,14 @@ depends = ["generate"]
 # xcodegen/settings.yml sets the compilation cache for the project's own targets only.
 # The Swift package targets take it from the command line, so they share the cache path CI restores.
 # The package checkouts go under .build, which the SwiftPM cache of CI restores, instead of build/SourcePackages.
-run = '''
-xcodebuild build -project Signd.xcodeproj -scheme Signd -derivedDataPath build -clonedSourcePackagesDirPath .build/xcode-packages \
-  CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES \
-  COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/CompilationCache.noindex"
-'''
+run = """\
+  xcodebuild build -project Signd.xcodeproj -scheme Signd \
+  -derivedDataPath build \
+  -clonedSourcePackagesDirPath .build/xcode-packages \
+  CODE_SIGNING_ALLOWED=NO \
+  COMPILATION_CACHE_ENABLE_CACHING=YES \
+  COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES \
+  COMPILATION_CACHE_CAS_PATH=\"$HOME/Library/Caches/CompilationCache.noindex\""""
 
 [tasks.archive]
 description = "Archive the Signd scheme in Release into build/Signd.xcarchive, signed manually with the Developer ID identity and the profile package:profile installed"
@@ -77,12 +80,14 @@ depends = ["generate"]
 # The version comes from VERSION.
 run = [
   "rm -rf build/Signd.xcarchive",
-  '''
-xcodebuild archive -project Signd.xcodeproj -scheme Signd -configuration Release -archivePath build/Signd.xcarchive \
-  OTHER_CODE_SIGN_FLAGS=--timestamp \
-  SIGND_TEAM="${SIGND_TEAM:?run package:profile first}" SIGND_PROFILE_UUID="${SIGND_PROFILE_UUID:?run package:profile first}" \
-  MARKETING_VERSION="$(cat VERSION)" CURRENT_PROJECT_VERSION="$(cat VERSION)"
-''',
+  """\
+    xcodebuild archive -project Signd.xcodeproj -scheme Signd \
+    -configuration Release -archivePath build/Signd.xcarchive \
+    OTHER_CODE_SIGN_FLAGS=--timestamp \
+    SIGND_TEAM=\"${SIGND_TEAM:?run package:profile first}\" \
+    SIGND_PROFILE_UUID=\"${SIGND_PROFILE_UUID:?run package:profile first}\" \
+    MARKETING_VERSION=\"$(cat VERSION)\" \
+    CURRENT_PROJECT_VERSION=\"$(cat VERSION)\"""",
 ]
 
 [tasks.export]
@@ -98,8 +103,8 @@ description = "Run the Swift package tests"
 run = "swift test"
 
 [tasks.check]
-description = "Run the repository checks and the app build, then build the package and run its tests, as CI does"
-# app needs Xcode. A documentation-only pull request runs check:local on Linux, so app goes here.
+description = "Run the repository checks and the app build, then build the package and run its tests"
+# app needs Xcode. A documentation-only pull request runs check:repo on Linux, so app goes here.
 depends = ["check:repo", "app"]
 run = ["swift build", "swift test"]
 
