@@ -16,12 +16,12 @@ Neither key leaves the chip, and signd needs no new package.
 
 ## What Changes
 
-- signd has no external users yet, so this change updates wrapped-key and CloudKit formats in place with no backward compatibility.
+- signd has no external users yet, so this change updates stored keychain and CloudKit formats in place with no backward compatibility.
   The release ships as a patch bump (`signd: patch`).
-- Existing Secure Enclave SSH signing keys stay intact in the keychain and need no change.
 - Each device stores both a `SecureEnclave.P256` key and a `SecureEnclave.MLKEM1024` key, and publishes both public keys in its `Device` record.
 - [`Wrapping.swift`][wrapping] seals wrapped keys and sealed secrets only with hybrid HPKE combining Secure Enclave `P-256` and Secure Enclave `ML-KEM-1024` (`HKDF-SHA384` and `AES-GCM-256`).
 - `WrappedKey` and `SealedSecret` carry typed `p256EncapsulatedKey`, `mlkemEncapsulatedKey`, and `ciphertext` fields.
+- [`StoredKey.swift`][stored-key] replaces parallel optional fields with a closed `KeyMaterial` enum coupling each key kind to its Secure Enclave handles.
 - [`KeychainStore.swift`][keychain-store] wraps each local key with fresh `P-256` and `ML-KEM-1024` Secure Enclave handles.
 - [`Messages.swift`][messages] drops `.sha1` from `RSAAlgorithm`, [`Signer.swift`][signer] fails flagless RSA requests, and [`Server.swift`][server] logs the refusal and answers `SSH_AGENT_FAILURE`.
   `rsa-sha2-256` and `rsa-sha2-512` keep working.
@@ -45,12 +45,14 @@ None.
 
 - Changed modules: `AgentProtocol`, `KeyStore`, `Sync`, `SigndCLI`, and `SigndTests`.
 - [`cloudkit/schema.ckdb`][schema] needs no change, because each record stores JSON in one encrypted bytes field.
-- Cutover runs once by hand after updating all Macs: reset old CloudKit records, rotate the backup token, restore wrapped keys, and rotate previously shared keys.
+- Cutover runs once by hand after updating all Macs.
+  Reset old keychain items and CloudKit records, rotate the backup token, restore wrapped keys, and recreate Secure Enclave keys.
 - `mise run e2e:hardware` checks the Secure Enclave path on Apple silicon.
 
 [wrapping]: ../../../Sources/KeyStore/Wrapping.swift
 [signer]: ../../../Sources/KeyStore/Signer.swift
 [server]: ../../../Sources/AgentServer/Server.swift
+[stored-key]: ../../../Sources/KeyStore/StoredKey.swift
 [keychain-store]: ../../../Sources/KeyStore/KeychainStore.swift
 [messages]: ../../../Sources/AgentProtocol/Messages.swift
 [schema]: ../../../cloudkit/schema.ckdb

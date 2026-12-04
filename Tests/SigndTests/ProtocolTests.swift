@@ -103,10 +103,10 @@ private func addBody(constrained: Bool, comment: String = "work", constraints: D
         #expect(reader.isAtEnd)
     }
 
-    static let flagCases: [(SignFlags, RSAAlgorithm)] = [(SignFlags(), .sha1), (.rsaSHA256, .sha256), (.rsaSHA512, .sha512), ([.rsaSHA256, .rsaSHA512], .sha512)]
+    static let flagCases: [(SignFlags, RSAAlgorithm?)] = [(SignFlags(), nil), (.rsaSHA256, .sha256), (.rsaSHA512, .sha512), ([.rsaSHA256, .rsaSHA512], .sha512)]
 
     @Test(arguments: flagCases)
-    func rsaFlagsPickTheHash(flags: SignFlags, algorithm: RSAAlgorithm) {
+    func rsaFlagsPickTheHash(flags: SignFlags, algorithm: RSAAlgorithm?) {
         #expect(RSAAlgorithm(flags: flags) == algorithm)
     }
 }

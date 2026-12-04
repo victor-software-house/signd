@@ -3,11 +3,18 @@ import SSHEncoding
 
 /// How a stored key keeps its private part.
 public enum KeyKind: String, Codable, Sendable {
-    /// A P-256 key inside the Secure Enclave; `keyData` is its opaque handle.
+    /// A P-256 key inside the Secure Enclave.
     case secureEnclave = "secure-enclave"
-    /// An Ed25519, Elliptic Curve Digital Signature Algorithm (ECDSA) or Rivest-Shamir-Adleman (RSA) key.
-    /// It is sealed to a Secure Enclave key-agreement key; `keyData` is that key's opaque handle.
+    /// An Ed25519, Elliptic Curve Digital Signature Algorithm (ECDSA) or Rivest-Shamir-Adleman (RSA) key sealed with Hybrid Public Key Encryption (HPKE).
     case wrapped = "wrapped"
+}
+
+/// The private key material of a stored key, coupling each storage format with the Secure Enclave handles it needs.
+public enum KeyMaterial: Codable, Sendable, Equatable {
+    /// A `P-256` signing key inside the Secure Enclave; `handle` is its opaque handle.
+    case secureEnclave(handle: Data)
+    /// A key sealed with HPKE to Secure Enclave `P-256` and `ML-KEM-1024` keys.
+    case wrapped(p256Handle: Data, mlkem1024Handle: Data, sealed: WrappedKey)
 }
 
 /// One key in the store, as one keychain item stores it.
@@ -15,7 +22,6 @@ public struct StoredKey: Codable, Sendable, Equatable {
     /// The item format, so a later release can read an older one.
     public var format = 1
     public var name: String
-    public var kind: KeyKind
     public var publicBlob: Data
     public var comment: String
     public var hosts: [String]
@@ -23,14 +29,20 @@ public struct StoredKey: Codable, Sendable, Equatable {
     /// Sharing a key keeps its source, so a key this Mac made stays this Mac's own when the iCloud data goes.
     public var source: String
     public var created: Date
-    public var keyData: Data
-    /// The sealed private key of a wrapped key; nil for a Secure Enclave key.
-    public var wrapped: WrappedKey?
+    public var material: KeyMaterial
     /// The `Key` record of a shared key; nil for a key that is not shared.
     public var recordName: String?
 
     /// The `source` of a key another device shared with this one.
     public static let receivedSource = "icloud"
+
+    /// How this key stores its private part.
+    public var kind: KeyKind {
+        switch material {
+        case .secureEnclave: .secureEnclave
+        case .wrapped: .wrapped
+        }
+    }
 
     /// Whether a `Key` record shares the key between devices.
     public var isShared: Bool { recordName != nil }
@@ -39,18 +51,16 @@ public struct StoredKey: Codable, Sendable, Equatable {
     public var isReceived: Bool { source == Self.receivedSource }
 
     public init(
-        name: String, kind: KeyKind, publicBlob: Data, comment: String, hosts: [String], source: String = "local", created: Date = Date(),
-        keyData: Data, wrapped: WrappedKey? = nil, recordName: String? = nil
+        name: String, publicBlob: Data, comment: String, hosts: [String], source: String = "local", created: Date = Date(),
+        material: KeyMaterial, recordName: String? = nil
     ) {
         self.name = name
-        self.kind = kind
         self.publicBlob = publicBlob
         self.comment = comment
         self.hosts = hosts
         self.source = source
         self.created = created
-        self.keyData = keyData
-        self.wrapped = wrapped
+        self.material = material
         self.recordName = recordName
     }
 

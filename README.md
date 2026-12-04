@@ -130,15 +130,17 @@ signd key delete old
 | RSA, 2048 to 8192 bits | wrapped key | `--type rsa-3072`, `--type rsa-4096` | yes |
 | RSA under 2048 bits, Digital Signature Algorithm (DSA) | not supported | no | no |
 
-The Secure Enclave only supports P-256, so signd encrypts every other key with a Secure Enclave key:
+The Secure Enclave signs only P-256 SSH keys, so signd encrypts every other key with hybrid P-256 and `ML-KEM-1024` Secure Enclave keys:
 
 ```mermaid
 flowchart LR
-  input["key file or stdin"] -->|"signd key import"| seal["encrypted with HPKE to a dedicated Secure Enclave key"]
+  input["key file or stdin"] -->|"signd key import"| seal["encrypted with hybrid P-256 and ML-KEM-1024 HPKE"]
   seal --> item[("Keychain stores only the ciphertext")]
   item -->|first signature| open["decrypted into the agent's memory"]
   open -->|"idle for key-lifetime"| dropped["wiped from memory"]
 ```
+
+RSA keys sign with `rsa-sha2-256` or `rsa-sha2-512` only; SHA-1 (`ssh-rsa`) requests are refused, and creating or importing an RSA key prints a warning on stderr.
 
 To import a key with a passphrase, pass the file path.
 signd runs the system `ssh-add` to ask for the passphrase and decrypt the key, then receives it over a socket only you can open.

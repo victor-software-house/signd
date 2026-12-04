@@ -132,6 +132,20 @@ struct KeyCommand: ParsableCommand {
         if let failure { throw failure }
     }
 
+    static let rsaWarningMessage = "RSA keys are legacy; prefer Secure Enclave (P-256) or Ed25519 keys where supported"
+
+    static func rsaWarning(for key: PrivateKey) -> String? {
+        if case .rsa = key { return rsaWarningMessage }
+        return nil
+    }
+
+    static func rsaWarning(for type: KeyType) -> String? {
+        switch type {
+        case .rsa3072, .rsa4096: rsaWarningMessage
+        case .secureEnclave, .ed25519: nil
+        }
+    }
+
     /// Writes a note to stderr, so stdout keeps only the command's output.
     static func note(_ text: String) {
         let style = TerminalStyle(.standardError, choice: .current)
@@ -154,6 +168,7 @@ struct KeyCommand: ParsableCommand {
             do {
                 let key: StoredKey
                 if let generated = type.generated {
+                    if let warning = KeyCommand.rsaWarning(for: type) { KeyCommand.note(warning) }
                     let privateKey = try KeyImport.generate(generated)
                     key = try KeychainStore.makeWrappedKey(name: name, privateKey: privateKey, comment: comment, hosts: hosts, source: "local")
                 } else {
@@ -196,6 +211,7 @@ struct KeyCommand: ParsableCommand {
                     if fromStdin { throw ImportError.encryptedKeyOnStdin }
                     imported = try KeyImport.importWithSSHAdd(file: file)
                 }
+                if let warning = KeyCommand.rsaWarning(for: imported.0) { KeyCommand.note(warning) }
                 let key = try KeychainStore.makeWrappedKey(name: name, privateKey: imported.0, comment: comment ?? imported.1, hosts: hosts, source: "import")
                 try finish(key, store: store, local: local, output: output)
             } catch let error as Failure {
@@ -661,7 +677,7 @@ struct Serve: ParsableCommand {
         let sync = SyncService(
             SyncService.Dependencies(
                 cloud: cloud, store: store, device: readDevice, open: openKey,
-                tokens: tokens, openSecret: { sealed, device in try Wrapping.openSecret(sealed, handle: device.handle) }, version: signdVersion,
+                tokens: tokens, openSecret: { sealed, device in try Wrapping.openSecret(sealed, device: device) }, version: signdVersion,
                 interval: { settings.resolve(.interval).seconds }, onSharedKeysChanged: {
                     await agent.reload()
                     await backup?.keysDidChange()

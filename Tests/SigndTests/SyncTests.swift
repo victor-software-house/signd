@@ -30,10 +30,10 @@ func twoDevices() throws -> (cloud: FakeCloud, a: DeviceRig, b: DeviceRig, key: 
 // MARK: Records
 
 @Test func payloadsKeepEveryFieldThroughAnEncodeAndDecode() throws {
-    let wrapped = WrappedKey(encapsulatedKey: Data([1, 2]), ciphertext: Data([3, 4]))
-    let key = KeyPayload(name: "deploy", comment: "c", hosts: ["h"], publicKey: Data([5]), sealed: ["device-1": wrapped])
+    let wrapped = WrappedKey(p256EncapsulatedKey: Data([1, 2]), mlkemEncapsulatedKey: Data([3, 4]), ciphertext: Data([5, 6]))
+    let key = KeyPayload(name: "deploy", comment: "c", hosts: ["h"], publicKey: Data([7]), sealed: ["device-1": wrapped])
     #expect(try Payload.decode(KeyPayload.self, from: Payload.encode(key)) == key)
-    let device = DevicePayload(name: "mac-a", publicKey: Data([6]), version: "1.0.0")
+    let device = DevicePayload(name: "mac-a", publicKey: Data([8]), mlkem1024PublicKey: Data([9]), version: "1.0.0")
     #expect(try Payload.decode(DevicePayload.self, from: Payload.encode(device)) == device)
 }
 
@@ -42,12 +42,24 @@ func twoDevices() throws -> (cloud: FakeCloud, a: DeviceRig, b: DeviceRig, key: 
     #expect(throws: PayloadError.unreadable) { try Payload.decode(KeyPayload.self, from: Data("not json".utf8)) }
 }
 
-@Test func aDeviceRecordNameComesFromItsPublicKey() {
-    let key = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
-    let name = DeviceKey.recordName(for: key)
+@Test func aDeviceRecordNameComesFromBothPublicKeys() throws {
+    let p256 = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
+    let mlkem = try MLKEM1024.PrivateKey().publicKey.rawRepresentation
+    let otherMLKEM = try MLKEM1024.PrivateKey().publicKey.rawRepresentation
+    let name = DeviceKey.recordName(p256PublicKey: p256, mlkem1024PublicKey: mlkem)
     #expect(name.hasPrefix("device-"))
     #expect(name.count == "device-".count + 32)
-    #expect(name == DeviceKey.recordName(for: key))
+    #expect(name == DeviceKey.recordName(p256PublicKey: p256, mlkem1024PublicKey: mlkem))
+    #expect(name != DeviceKey.recordName(p256PublicKey: p256, mlkem1024PublicKey: otherMLKEM))
+}
+
+@Test func aDeviceRecordWithAnInvalidMLKEMPublicKeyIsIgnored() throws {
+    let p256 = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
+    let badMLKEM = Data(repeating: 1, count: 32)
+    let recordName = DeviceKey.recordName(p256PublicKey: p256, mlkem1024PublicKey: badMLKEM)
+    let payload = DevicePayload(name: "bad", publicKey: p256, mlkem1024PublicKey: badMLKEM, version: "1.0.0")
+    let record = CloudRecord(type: .device, name: recordName, payload: Payload.encode(payload))
+    #expect(SyncCheck.deviceEntry(record) == nil)
 }
 
 // MARK: Sharing
@@ -60,7 +72,12 @@ func twoDevices() throws -> (cloud: FakeCloud, a: DeviceRig, b: DeviceRig, key: 
     let own = try #require(try a.store.list().first)
     #expect(own.isShared)
     #expect(own.recordName == "key-deploy")
-    #expect(own.keyData == a.device.handle)
+    guard case let .wrapped(p256Handle, mlkemHandle, _) = own.material else {
+        Issue.record("expected wrapped material")
+        return
+    }
+    #expect(p256Handle == a.device.p256Handle)
+    #expect(mlkemHandle == a.device.mlkem1024Handle)
     let record = try #require(cloud.record("key-deploy"))
     let payload = try Payload.decode(KeyPayload.self, from: record.payload)
     #expect(Set(payload.sealed.keys) == [a.device.recordName, b.device.recordName])
@@ -170,7 +187,7 @@ func twoDevices() throws -> (cloud: FakeCloud, a: DeviceRig, b: DeviceRig, key: 
     _ = await b.service.checkNow()
     _ = await a.service.share("deploy")
     // Another device's check, started before the Device record went, seals the key to b again.
-    let resealed = try Wrapping.seal(privateKey, comment: "", to: b.agreement.publicKey)
+    let resealed = try Wrapping.seal(privateKey, comment: "", to: b.recipient)
     cloud.beforeNextDelete {
         guard let record = cloud.record("key-deploy"), var payload = try? Payload.decode(KeyPayload.self, from: record.payload) else { return }
         payload.sealed[b.device.recordName] = resealed
@@ -244,7 +261,10 @@ func twoDevices() throws -> (cloud: FakeCloud, a: DeviceRig, b: DeviceRig, key: 
 @Test(.timeLimit(.minutes(1))) func aDeviceThisMacHasNotSeenIsRefusedAndKeepsItsRecord() async throws {
     let (cloud, a, _, _) = try twoDevices()
     _ = await a.service.checkNow()
-    let unseen = DeviceKey.recordName(for: P256.KeyAgreement.PrivateKey().publicKey.x963Representation)
+    let unseen = DeviceKey.recordName(
+        p256PublicKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation,
+        mlkem1024PublicKey: try MLKEM1024.PrivateKey().publicKey.rawRepresentation
+    )
     cloud.put(.device, unseen, payload: Data("{}".utf8))
     let result = await a.service.removeDevice(unseen)
     #expect(result.outcome == .failed)
@@ -257,7 +277,7 @@ func twoDevices() throws -> (cloud: FakeCloud, a: DeviceRig, b: DeviceRig, key: 
     _ = await b.service.checkNow()
     _ = await a.service.share("deploy")
     // A copy sealed again before the delete, and a last pass that fails: the record is gone and a copy is left.
-    let resealed = try Wrapping.seal(privateKey, comment: "", to: b.agreement.publicKey)
+    let resealed = try Wrapping.seal(privateKey, comment: "", to: b.recipient)
     cloud.beforeNextDelete {
         guard let record = cloud.record("key-deploy"), var payload = try? Payload.decode(KeyPayload.self, from: record.payload) else { return }
         payload.sealed[b.device.recordName] = resealed
@@ -331,7 +351,7 @@ func twoDevices() throws -> (cloud: FakeCloud, a: DeviceRig, b: DeviceRig, key: 
     let rig = DeviceRig(cloud: cloud)
     _ = await rig.service.checkNow()
     let privateKey = memoryKey()
-    let sealed = try Wrapping.seal(privateKey, comment: "", to: rig.agreement.publicKey)
+    let sealed = try Wrapping.seal(privateKey, comment: "", to: rig.recipient)
     let payload = KeyPayload(name: "bad", comment: "", hosts: ["example.com ProxyCommand x"], publicKey: privateKey.publicKey.blob, sealed: [rig.device.recordName: sealed])
     cloud.put(.key, "key-bad", payload: Payload.encode(payload))
     _ = await rig.service.checkNow()
@@ -543,34 +563,6 @@ func aKeyLifetimeOutsideItsBoundsIsRefused(text: String) {
 }
 
 // MARK: Stored keys
-
-struct LegacyKey: Codable {
-    var format = 1
-    var name: String
-    var kind: KeyKind
-    var publicBlob: Data
-    var comment: String
-    var hosts: [String]
-    var source: String
-    var created: Date
-    var keyData: Data
-    var wrapped: WrappedKey?
-    var vaultID: String?
-    var itemID: String?
-}
-
-@Test func anItemAnOlderReleaseWroteStillDecodes() throws {
-    let legacy = LegacyKey(
-        name: "old", kind: .wrapped, publicBlob: Data([1]), comment: "", hosts: ["a"], source: "1password", created: at(0), keyData: Data([2]),
-        vaultID: "v", itemID: "i"
-    )
-    let encoder = PropertyListEncoder()
-    encoder.outputFormat = .binary
-    let key = try PropertyListDecoder().decode(StoredKey.self, from: try encoder.encode(legacy))
-    #expect(key.name == "old")
-    #expect(key.recordName == nil)
-    #expect(!key.isShared)
-}
 
 @Test func aSharedKeySurvivesAnEncodeAndDecode() throws {
     var key = try localWrappedKey("k").0

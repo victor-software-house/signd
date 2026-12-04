@@ -7,8 +7,8 @@
   Verify [`WrappingTests.swift`][wrapping-tests] covers round-trip, tampering on either key or ciphertext, wrong recipient keys, and domain separation.
 - [ ] 1.2 Update [`DeviceKey.swift`][device-key] and `DeviceKeyStore` to store `P-256` and `ML-KEM-1024` Secure Enclave handles together and derive `recordName` from both public keys.
   Verify unit tests check record name derivation and round-trip serialization.
-- [ ] 1.3 Add `pqKeyData: Data?` to [`StoredKey.swift`][stored-key] (keeping `.secureEnclave` items intact) and update [`KeychainStore.swift`][keychain-store] `makeWrappedKey` to wrap with both Secure Enclave keys.
-  Verify unit tests cover hybrid local wrapping, intact Secure Enclave decoding, and tampered items.
+- [ ] 1.3 Replace parallel fields in [`StoredKey.swift`][stored-key] with a closed `KeyMaterial` enum and update [`KeychainStore.swift`][keychain-store] `makeWrappedKey` to wrap with both Secure Enclave keys.
+  Verify unit tests cover hybrid local wrapping, plist round-trip, and tampered items.
 
 ## 2. CloudKit sync and backup token
 

@@ -60,14 +60,17 @@ public struct DevicePayload: Codable, Sendable, Equatable {
     public var format = 1
     /// The device's name: a Mac's `LocalHostName`.
     public var name: String
-    /// The X9.63 form of the device's key-agreement key.
+    /// The X9.63 form of the device's P-256 key-agreement key (65 bytes).
     public var publicKey: Data
+    /// The raw form of the device's `ML-KEM-1024` public key (1,568 bytes).
+    public var mlkem1024PublicKey: Data
     /// The signd version that wrote the record.
     public var version: String
 
-    public init(name: String, publicKey: Data, version: String) {
+    public init(name: String, publicKey: Data, mlkem1024PublicKey: Data, version: String) {
         self.name = name
         self.publicKey = publicKey
+        self.mlkem1024PublicKey = mlkem1024PublicKey
         self.version = version
     }
 }

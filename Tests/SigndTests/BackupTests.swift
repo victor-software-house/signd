@@ -9,8 +9,10 @@ import Testing
 private let token = Data("ops_example-service-account-token".utf8)
 
 @Test func theBackupPayloadNeverContainsTheToken() throws {
-    let agreement = P256.KeyAgreement.PrivateKey()
-    let payload = BackupPayload(vault: "signd", sealed: ["device-1": try Wrapping.seal(secret: token, to: agreement.publicKey)])
+    let p256 = P256.KeyAgreement.PrivateKey()
+    let mlkem = try MLKEM1024.PrivateKey()
+    let recipient = HybridRecipient(p256: p256.publicKey, mlkem1024: mlkem.publicKey)
+    let payload = BackupPayload(vault: "signd", sealed: ["device-1": try Wrapping.seal(secret: token, to: recipient)])
     let json = Payload.encode(payload)
     let text = String(decoding: json, as: UTF8.self)
     #expect(json.range(of: token) == nil)
@@ -150,7 +152,7 @@ private func backupPayload(_ cloud: FakeCloud) throws -> BackupPayload {
     let payload = try backupPayload(cloud)
     #expect(Set(payload.sealed.keys) == [a.device.recordName, b.device.recordName])
     for rig in [a, b] {
-        #expect(try Wrapping.open(try #require(payload.sealed[rig.device.recordName]), with: rig.agreement) == newerToken)
+        #expect(try Wrapping.open(try #require(payload.sealed[rig.device.recordName]), p256: rig.agreement, mlkem1024: rig.mlkem1024) == newerToken)
     }
 
     #expect(await a.service.checkNow().outcome == .ok)

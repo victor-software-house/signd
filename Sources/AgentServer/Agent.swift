@@ -48,10 +48,10 @@ public actor Agent {
         self.onKeysRead = onKeysRead
     }
 
-    /// Opens a key by its type: a Secure Enclave key through its handle, a wrapped key by opening its seal into memory.
+    /// Opens a key by its material: a Secure Enclave key through its handle, a wrapped key by opening its seal into memory.
     public static let openStored: Opener = { key throws(SignError) in
-        switch key.kind {
-        case .secureEnclave: try SecureEnclaveSigner(handle: key.keyData)
+        switch key.material {
+        case let .secureEnclave(handle): try SecureEnclaveSigner(handle: handle)
         case .wrapped: try SoftwareSigner(opening: key)
         }
     }
