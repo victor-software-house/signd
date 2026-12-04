@@ -1,5 +1,10 @@
 # Changelog
 
+## signd 0.0.25
+
+- Wrapped keys and backup tokens now use hybrid `P-256` and `ML-KEM-1024` Secure Enclave encryption.
+  Rivest–Shamir–Adleman (RSA) keys refuse SHA-1 sign requests and print a warning on create or import ([`3ff969b`](https://github.com/victor-software-house/signd/commit/3ff969bbbdb747e70629a748a3133f18f789846a)).
+
 ## signd 0.0.24
 
 - The agent closes a connection it cannot set up and logs why ([`e912137`](https://github.com/victor-software-house/signd/commit/e912137baadc25b2039015453e7d21906e0b8bcc)).
