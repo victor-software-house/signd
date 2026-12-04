@@ -1,26 +1,31 @@
-# signd's version is the VERSION file.
-# verctl renders Sources/SigndCLI/Version.swift from it, with the template
+# signd's version is in VERSION.
+# verctl writes Sources/SigndCLI/Version.swift from it using
 # .ctl/templates/Version.swift.jinja, and `signd --version` prints it.
-# publisher none releases it on GitHub only.
-# The macOS job builds the three signed files and hands `build` to `verctl release`.
+# publisher none ships on GitHub only.
+# verctl builds, signs, checks, and ships all three macOS files in one draft.
 packages:
   - name: signd
     path: VERSION
     publisher: none
 
+runners:
+  macos:
+    labels: [xcode-27]
+
 assets:
-  pkg:
+  attest: true
+  macos-bundle:
+    runner: macos
+    os: darwin
+    arch: arm64
     format: raw
-    name: signd.pkg
-    external: true
-  app:
-    format: raw
-    name: Signd.app.zip
-    external: true
-  mobileconfig:
-    format: raw
-    name: signd.mobileconfig
-    external: true
+    macos_signing: installer
+    prepare: []
+    build: [mise, run, "release:package"]
+    outputs:
+      - file: build/signd.pkg
+      - file: build/Signd.app.zip
+      - file: build/signd.mobileconfig
 
 # Maintainers and Apps a changelog never credits.
 changelog:

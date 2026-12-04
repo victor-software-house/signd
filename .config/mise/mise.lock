@@ -120,19 +120,19 @@ url = "https://packslip.dev/v1.11.5/packslip-v1.11.5-darwin-arm64.tar.xz"
 signer = "sigstore-oidc:https://github.com/jdx/packslip/.github/workflows/release.yml"
 
 [[tools."packslip:victor-software-house/verctl"]]
-version = "0.9.7"
+version = "0.9.9"
 backend = "packslip:victor-software-house/verctl"
-specifiers = ["0.9.7"]
+specifiers = ["0.9.9"]
 
 [tools."packslip:victor-software-house/verctl"."platforms.linux-x64"]
-checksum = "sha256:85189b3b618a181c88624a1ca80c44d175e5789583240869b838caa97753a93d"
-url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.7/verctl_0.9.7_linux_x64.tar.gz"
+checksum = "sha256:b7a9c7a740b85d7dbbf4bebfeb1161c35e324bd2f348213c203a2700e0aee71f"
+url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.9/verctl_0.9.9_linux_x64.tar.gz"
 signer = "sigstore-oidc:https://github.com/victor-software-house/verctl/.github/workflows/release.yml"
 repository_ids = { repository = "1336420517" }
 
 [tools."packslip:victor-software-house/verctl"."platforms.macos-arm64"]
-checksum = "sha256:c6af5cbe3c496aee580e8791232e32a7af4e5df5ade142f902136dfabf60465f"
-url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.7/verctl_0.9.7_macos_arm64.tar.gz"
+checksum = "sha256:4c6305e1c588e4f25576719f851018ed7f7b9757b9ebc8f2800eb5de696e2b00"
+url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.9/verctl_0.9.9_macos_arm64.tar.gz"
 signer = "sigstore-oidc:https://github.com/victor-software-house/verctl/.github/workflows/release.yml"
 repository_ids = { repository = "1336420517" }
 

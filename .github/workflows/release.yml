@@ -1,26 +1,20 @@
 name: Release
 
-# Every push to main runs verctl to open or update the Version PR.
-# It does not publish a release there because signd declares external macOS assets.
+# Every push to main runs verctl's reusable release workflow.
+# For an unreleased version, verctl builds, signs, verifies, and attests
+# signd.pkg, Signd.app.zip, and signd.mobileconfig on the xcode-27 runner.
+# It then opens a draft release, uploads all three files, and publishes atomically.
+# Once a release publishes, the tap job updates the Homebrew cask.
 #
-# When `verctl status` reports a pending release, the macOS job builds and signs
-# signd.pkg, Signd.app.zip and signd.mobileconfig.
-# `verctl release` then opens the draft release, uploads every declared file from
-# `build/`, and publishes the release atomically for immutable GitHub releases.
-# The tap job then points the Homebrew cask at the new tag.
-#
-# A manual run with publish off builds the package, the zipped app and the profile from
-# HEAD as run artifacts only.
-#
-# The 1Password connection that releases the signing set admits this workflow by its name,
-# Release, and the job's environment, release.
+# The 1Password connection that releases the signing set admits this workflow
+# by its name, Release, and the job's environment, release.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       publish:
-        description: Release and attach signd.pkg, Signd.app.zip and signd.mobileconfig; otherwise keep them as run artifacts
+        description: Release and attach signd.pkg, Signd.app.zip and signd.mobileconfig
         type: boolean
         default: true
 
@@ -40,138 +34,41 @@ concurrency:
 jobs:
   verctl:
     name: verctl
-    uses: victor-software-house/verctl/.github/workflows/release.yml@a74822bf8a8d10b2fed38d1985c2b7545c03b708 # v0.9.7
+    uses: victor-software-house/verctl/.github/workflows/release.yml@0da0d0ebc0fa3d8f714c877a0f25acaf91d95aee # main, 2026-12-04
     permissions:
       contents: write
       pull-requests: write
       id-token: write
       attestations: write
     with:
-      publish: false
+      publish: ${{ github.event_name == 'push' || inputs.publish }}
       version-pr: ${{ github.event_name == 'push' }}
+      assets-environment: release
+      macos-signing-workload-id: ${{ vars.OP_WORKLOAD_ID }}
+      macos-signing-environment-id: ${{ vars.OP_ENVIRONMENT_ID }}
       mise-version: 2026.11.16
       runner: '["ubuntu-26.04"]'
     secrets:
       app-client-id: ${{ secrets.CHANGESET_VERSION_APP_CLIENT_ID }}
       app-private-key: ${{ secrets.CHANGESET_VERSION_APP_PRIVATE_KEY }}
+      macos-signing-integration-key: ${{ secrets.OP_INTEGRATION_KEY }}
+      macos-provisioning-profile: ${{ secrets.SIGND_PROVISIONING_PROFILE }}
       release-mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
       release-mirror-ci-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
 
-  plan:
-    name: Plan the package
-    needs: verctl
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: write # verctl status lists draft releases to check pending assets
-    outputs:
-      pending: ${{ steps.plan.outputs.pending }}
-      tag: ${{ steps.plan.outputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
-        with:
-          # mise.toml's min_version; the action otherwise takes the newest release older than 24 h.
-          version: 2026.11.16
-      - id: plan
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise run ver status --github-output "$GITHUB_OUTPUT"
-
-  package:
-    name: signd.pkg (macOS)
-    needs: plan
-    if: >-
-      !cancelled() && (
-        (needs.plan.result == 'success' && needs.plan.outputs.pending == 'true' && (github.event_name == 'push' || inputs.publish)) ||
-        (github.event_name == 'workflow_dispatch' && !inputs.publish && (needs.plan.result == 'success' || needs.plan.result == 'skipped'))
-      )
-    # GitHub-hosted macOS 27 with Xcode 27, as CI builds the package.
-    runs-on: xcode-27
-    environment: release
-    timeout-minutes: 30
-    permissions:
-      contents: write # verctl release opens the draft, uploads assets and publishes it
-      id-token: write # the OIDC token 1Password checks before it releases the signing set, and Sigstore signs the attestation with
-      attestations: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
-        with:
-          version: 2026.11.16
-          # The job uploads a release asset, so no cache entry may reach it.
-          cache: false
-      - run: xcodebuild -version
-      - name: Import the Developer ID identities and the notary key
-        uses: victor-software-house/actions/macos-signing@cb43721495406000501e460309abc1cf9f899cf7 # main, 2026-11-16
-        with:
-          workload-id: ${{ vars.OP_WORKLOAD_ID }}
-          environment-id: ${{ vars.OP_ENVIRONMENT_ID }}
-          integration-key: ${{ secrets.OP_INTEGRATION_KEY }}
-          installer: true
-      # Installs the profile for Xcode and exports its team and UUID to the later steps.
-      - run: mise run package:profile
-        env:
-          SIGND_PROVISIONING_PROFILE: ${{ secrets.SIGND_PROVISIONING_PROFILE }}
-      - run: mise run package
-      - run: mise run package:mobileconfig
-      - run: pkgutil --check-signature build/signd.pkg
-      - run: mise run package:check
-      - run: xcrun stapler validate build/signd.pkg
-      # Build provenance for the package, checkable with `gh attestation verify`.
-      - if: github.event_name == 'push' || inputs.publish
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: build/signd.pkg
-      - if: github.event_name == 'push' || inputs.publish
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          VERCTL_ASSETS_DIR: build
-          VERCTL_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: mise run ver release
-      - if: github.event_name == 'workflow_dispatch' && !inputs.publish
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signd.pkg
-          path: build/signd.pkg
-          if-no-files-found: error
-      - if: github.event_name == 'workflow_dispatch' && !inputs.publish
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Signd.app.zip
-          path: build/Signd.app.zip
-          if-no-files-found: error
-      - if: github.event_name == 'workflow_dispatch' && !inputs.publish
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signd.mobileconfig
-          path: build/signd.mobileconfig
-          if-no-files-found: error
-      - if: always()
-        uses: victor-software-house/actions/macos-signing/delete@cb43721495406000501e460309abc1cf9f899cf7 # main, 2026-11-16
-
-  # Tells the Homebrew tap, victor-software-house/homebrew-tap, about the new package, and its
-  # bump workflow points the signd cask at it. The workflow token cannot reach another
-  # repository, so the dispatch goes as the Version Packages App.
+  # Tells the Homebrew tap, victor-software-house/homebrew-tap, about the new
+  # release so its bump workflow points the signd cask at the published tag.
   tap:
     name: Homebrew tap
-    needs: [plan, package]
-    if: github.event_name == 'push' || inputs.publish
+    needs: [verctl]
+    if: needs.verctl.outputs.released == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Mint the dispatch token
         id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ secrets.CHANGESET_VERSION_APP_CLIENT_ID }}
           private-key: ${{ secrets.CHANGESET_VERSION_APP_PRIVATE_KEY }}
@@ -180,7 +77,7 @@ jobs:
       - name: Dispatch the bump
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
+          TAG: ${{ needs.verctl.outputs.tag }}
           TAP: homebrew-tap
         run: >-
           gh api "repos/${GITHUB_REPOSITORY_OWNER}/${TAP}/dispatches"
