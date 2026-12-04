@@ -30,19 +30,34 @@ checksum_source = "mise-versions"
 url = "https://github.com/victor-software-house/qctl/releases/download/v0.7.0/qctl_0.7.0_macos_arm64.tar.gz"
 url_api = "https://api.github.com/repos/victor-software-house/qctl/releases/assets/733207589"
 
-[[tools."github:victor-software-house/verctl"]]
-version = "0.8.5"
-backend = "github:victor-software-house/verctl"
-specifiers = ["0.8.5"]
+[[tools.packslip]]
+version = "1.11.5"
+backend = "packslip:packslip.dev"
+specifiers = ["1.11.5"]
 
-[tools."github:victor-software-house/verctl"."platforms.linux-x64"]
-checksum = "sha256:15889c56c6d1ea396efa6b2fff2de2b8af017ab0b2ac22f5a2f2adbab53b520c"
-checksum_source = "mise-versions"
-url = "https://github.com/victor-software-house/verctl/releases/download/v0.8.5/verctl_0.8.5_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/victor-software-house/verctl/releases/assets/742661704"
+[tools.packslip."platforms.linux-x64"]
+checksum = "sha256:8f69db2646f31a59ccbee65ffd907bd5d0fb7edca772fcdb416d69359ce8630f"
+url = "https://packslip.dev/v1.11.5/packslip-v1.11.5-linux-x64.tar.xz"
+signer = "sigstore-oidc:https://github.com/jdx/packslip/.github/workflows/release.yml"
 
-[tools."github:victor-software-house/verctl"."platforms.macos-arm64"]
-checksum = "sha256:3055c6148775dbb31188b27fae3db1261cbf21978abfab1ad166816cbd4aaf1d"
-checksum_source = "mise-versions"
-url = "https://github.com/victor-software-house/verctl/releases/download/v0.8.5/verctl_0.8.5_macos_arm64.tar.gz"
-url_api = "https://api.github.com/repos/victor-software-house/verctl/releases/assets/742662167"
+[tools.packslip."platforms.macos-arm64"]
+checksum = "sha256:ec9f6b799030f5db24429f8e467a9fc3ed246097262ca9390feca93075b91123"
+url = "https://packslip.dev/v1.11.5/packslip-v1.11.5-darwin-arm64.tar.xz"
+signer = "sigstore-oidc:https://github.com/jdx/packslip/.github/workflows/release.yml"
+
+[[tools."packslip:victor-software-house/verctl"]]
+version = "0.9.7"
+backend = "packslip:victor-software-house/verctl"
+specifiers = ["0.9.7"]
+
+[tools."packslip:victor-software-house/verctl"."platforms.linux-x64"]
+checksum = "sha256:85189b3b618a181c88624a1ca80c44d175e5789583240869b838caa97753a93d"
+url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.7/verctl_0.9.7_linux_x64.tar.gz"
+signer = "sigstore-oidc:https://github.com/victor-software-house/verctl/.github/workflows/release.yml"
+repository_ids = { repository = "1336420517" }
+
+[tools."packslip:victor-software-house/verctl"."platforms.macos-arm64"]
+checksum = "sha256:c6af5cbe3c496aee580e8791232e32a7af4e5df5ade142f902136dfabf60465f"
+url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.7/verctl_0.9.7_macos_arm64.tar.gz"
+signer = "sigstore-oidc:https://github.com/victor-software-house/verctl/.github/workflows/release.yml"
+repository_ids = { repository = "1336420517" }
