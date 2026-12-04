@@ -4,6 +4,7 @@ import Foundation
 public struct DeviceEntry: Codable, Sendable, Equatable {
     public var name: String
     public var publicKey: Data
+    public var mlkem1024PublicKey: Data
     /// CloudKit's system fields, which a save of this device's own record needs.
     public var system: Data?
 }

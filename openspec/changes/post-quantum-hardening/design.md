@@ -57,23 +57,24 @@ The release ships as a `signd: patch` bump.
 [`DevicePayload`][records] and [`DeviceEntry`][sync-state] require both `publicKey` (65 bytes) and `mlkem1024PublicKey` (1,568 bytes).
 [`SyncState`][sync-state] keeps `currentFormat = 2`; `SyncState.load` resets any old `sync.json` missing `mlkem1024PublicKey` on first launch.
 
-### 3. Local keychain compatibility for Secure Enclave keys
+### 3. Closed `KeyMaterial` enum in `StoredKey`
 
-[`StoredKey`][stored-key] keeps its existing fields so existing `KeyKind.secureEnclave` SSH signing keys stay readable with no re-creation or host re-registration.
-It adds `pqKeyData: Data?` for the Secure Enclave `ML-KEM-1024` handle of `.wrapped` keys (`nil` for `.secureEnclave`).
+[`StoredKey`][stored-key] replaces its parallel `kind`, `keyData`, and optional `wrapped` fields with one closed `KeyMaterial` enum:
 
-`KeychainStore.makeWrappedKey` generates fresh `P-256` and `ML-KEM-1024` Secure Enclave handles and seals with hybrid HPKE.
-Shared keys placed by [`SyncCheck.swift`][sync-check] store `device.p256Handle` and `device.mlkem1024Handle`.
-`Wrapping.openStored` requires `pqKeyData` and refuses any classical wrapped item.
+- `.secureEnclave(handle: Data)` for a Secure Enclave signing key;
+- `.wrapped(p256Handle: Data, mlkem1024Handle: Data, sealed: WrappedKey)` for a hybrid wrapped key.
+
+The compiler checks that every wrapped key carries both Secure Enclave handles and its sealed envelope.
+Secure Enclave signing keys carry no extra optional fields.
+`KeychainStore.makeWrappedKey` generates fresh `P-256` and `ML-KEM-1024` Secure Enclave handles, and [`SyncCheck.swift`][sync-check] stores `device.p256Handle` and `device.mlkem1024Handle`.
 
 ### 4. One-time cutover and secret rotation
 
 Switching an account to the hybrid release runs once by hand rather than through migration code:
 
 1. Update every Mac to the new patch release.
-2. Delete old CloudKit records through System Settings and remove old wrapped keys and the old `device` keychain item.
-   Leave Secure Enclave keys as is.
-3. Log in to backup with a newly rotated 1Password service account token and restore wrapped keys.
+2. Delete old CloudKit records through System Settings and remove old `signd` keychain items (`signd.key` and `signd.device`).
+3. Log in to backup with a newly rotated 1Password service account token, restore wrapped keys, and recreate per-device Secure Enclave keys.
 4. Rotate every SSH key previously shared through CloudKit and register the new public keys on their hosts.
    Any key kept unrotated stays exposed through earlier classical CloudKit ciphertexts and must be noted as accepted risk.
 

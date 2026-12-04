@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import KeyStore
 import os
@@ -234,10 +233,12 @@ struct SyncCheck {
 
     static func deviceEntry(_ record: CloudRecord) -> DeviceEntry? {
         guard let payload = try? Payload.decode(DevicePayload.self, from: record.payload),
-              record.name == DeviceKey.recordName(for: payload.publicKey),
-              (try? P256.KeyAgreement.PublicKey(x963Representation: payload.publicKey)) != nil
+              record.name == DeviceKey.recordName(p256PublicKey: payload.publicKey, mlkem1024PublicKey: payload.mlkem1024PublicKey),
+              (try? HybridRecipient(p256X963: payload.publicKey, mlkem1024Raw: payload.mlkem1024PublicKey)) != nil
         else { return nil }
-        return DeviceEntry(name: Display.clean(payload.name), publicKey: payload.publicKey, system: record.system)
+        return DeviceEntry(
+            name: Display.clean(payload.name), publicKey: payload.publicKey, mlkem1024PublicKey: payload.mlkem1024PublicKey, system: record.system
+        )
     }
 
     /// Stores the key a record gives this device, or says why it does not.
@@ -261,9 +262,11 @@ struct SyncCheck {
             return SkippedKey(record: record, name: name, kind: .nameTaken, reason: "a key on this Mac that is not shared has the name \(name)")
         }
         var key = StoredKey(
-            name: payload.name, kind: .wrapped, publicBlob: payload.publicKey, comment: Display.clean(payload.comment), hosts: payload.hosts,
+            name: payload.name, publicBlob: payload.publicKey, comment: Display.clean(payload.comment), hosts: payload.hosts,
             // A key this Mac made keeps its source when its record changes, as when another device seals it for a new one.
-            source: existing?.source ?? StoredKey.receivedSource, keyData: device.handle, wrapped: sealed, recordName: record
+            source: existing?.source ?? StoredKey.receivedSource,
+            material: .wrapped(p256Handle: device.p256Handle, mlkem1024Handle: device.mlkem1024Handle, sealed: sealed),
+            recordName: record
         )
         if let existing {
             key.created = existing.created
@@ -311,12 +314,14 @@ struct SyncCheck {
     /// Saves this device's record when the zone has none for its key, or one with another name.
     private func publish(_ state: inout SyncState, requests: inout Int) async throws {
         let entry = state.devices[me]
-        if let entry, entry.name == deviceName, entry.publicKey == device.publicKey { return }
-        let payload = DevicePayload(name: deviceName, publicKey: device.publicKey, version: version)
+        if let entry, entry.name == deviceName, entry.publicKey == device.p256PublicKey, entry.mlkem1024PublicKey == device.mlkem1024PublicKey { return }
+        let payload = DevicePayload(name: deviceName, publicKey: device.p256PublicKey, mlkem1024PublicKey: device.mlkem1024PublicKey, version: version)
         requests += 1
         do {
             let saved = try await cloud.save(CloudRecord(type: .device, name: me, payload: Payload.encode(payload), system: entry?.system))
-            state.devices[me] = DeviceEntry(name: deviceName, publicKey: device.publicKey, system: saved.system)
+            state.devices[me] = DeviceEntry(
+                name: deviceName, publicKey: device.p256PublicKey, mlkem1024PublicKey: device.mlkem1024PublicKey, system: saved.system
+            )
         } catch where error.kind == .conflict {
             // Another signd process on this device saved it first; the next check reads it.
         }
@@ -333,7 +338,9 @@ struct SyncCheck {
             guard let current = try await cloud.fetch(.key, name: record), var payload = try? Payload.decode(KeyPayload.self, from: current.payload) else { continue }
             var added = false
             for device in missing where payload.sealed[device] == nil {
-                guard let recipient = state.devices[device].flatMap({ try? P256.KeyAgreement.PublicKey(x963Representation: $0.publicKey) }) else { continue }
+                guard let recipient = state.devices[device].flatMap({ try? HybridRecipient(p256X963: $0.publicKey, mlkem1024Raw: $0.mlkem1024PublicKey) }) else {
+                    continue
+                }
                 let opened: (PrivateKey, String)
                 do {
                     opened = try open(local)
@@ -379,7 +386,9 @@ struct SyncCheck {
         defer { token.resetBytes(in: 0..<token.count) }
         var added = false
         for device in missing where payload.sealed[device] == nil {
-            guard let recipient = state.devices[device].flatMap({ try? P256.KeyAgreement.PublicKey(x963Representation: $0.publicKey) }) else { continue }
+            guard let recipient = state.devices[device].flatMap({ try? HybridRecipient(p256X963: $0.publicKey, mlkem1024Raw: $0.mlkem1024PublicKey) }) else {
+                continue
+            }
             payload.sealed[device] = try Wrapping.seal(secret: token, to: recipient)
             added = true
         }
@@ -400,10 +409,12 @@ struct SyncCheck {
     func logInToBackup(token: Data, vault: String, state: inout SyncState, requests: inout Int) async throws {
         try await publish(&state, requests: &requests)
         var devices = state.devices
-        if devices[me] == nil { devices[me] = DeviceEntry(name: deviceName, publicKey: device.publicKey, system: nil) }
+        if devices[me] == nil {
+            devices[me] = DeviceEntry(name: deviceName, publicKey: device.p256PublicKey, mlkem1024PublicKey: device.mlkem1024PublicKey, system: nil)
+        }
         var sealed: [String: SealedSecret] = [:]
         for (id, entry) in devices {
-            guard let recipient = try? P256.KeyAgreement.PublicKey(x963Representation: entry.publicKey) else { continue }
+            guard let recipient = try? HybridRecipient(p256X963: entry.publicKey, mlkem1024Raw: entry.mlkem1024PublicKey) else { continue }
             sealed[id] = try Wrapping.seal(secret: token, to: recipient)
         }
         requests += 1
@@ -440,12 +451,17 @@ struct SyncCheck {
         }
         try await publish(&state, requests: &requests)
         var devices = state.devices
-        if devices[me] == nil { devices[me] = DeviceEntry(name: deviceName, publicKey: device.publicKey, system: nil) }
+        if devices[me] == nil {
+            devices[me] = DeviceEntry(name: deviceName, publicKey: device.p256PublicKey, mlkem1024PublicKey: device.mlkem1024PublicKey, system: nil)
+        }
         let (privateKey, comment) = try open(local)
         var sealed: [String: WrappedKey] = [:]
-        for (id, device) in devices {
-            guard let recipient = try? P256.KeyAgreement.PublicKey(x963Representation: device.publicKey) else { continue }
+        for (id, entry) in devices {
+            guard let recipient = try? HybridRecipient(p256X963: entry.publicKey, mlkem1024Raw: entry.mlkem1024PublicKey) else { continue }
             sealed[id] = try Wrapping.seal(privateKey, comment: comment, to: recipient)
+        }
+        guard let ownSealed = sealed[me] else {
+            throw SyncRefusal("cannot seal \(name) to this Mac's device key")
         }
         let payload = KeyPayload(name: name, comment: local.comment, hosts: local.hosts, publicKey: local.publicBlob, sealed: sealed)
         requests += 1
@@ -457,8 +473,7 @@ struct SyncCheck {
             throw SyncRefusal("your iCloud storage is full, so \(name) was not shared")
         }
         var shared = local
-        shared.keyData = device.handle
-        shared.wrapped = sealed[me]
+        shared.material = .wrapped(p256Handle: device.p256Handle, mlkem1024Handle: device.mlkem1024Handle, sealed: ownSealed)
         shared.recordName = record
         try store.replace(shared)
         state.keys[record] = KeyEntry(name: name, hosts: local.hosts, publicKey: local.publicBlob, sealedFor: sealed.keys.sorted())

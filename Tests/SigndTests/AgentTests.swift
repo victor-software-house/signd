@@ -37,16 +37,18 @@ final class MemoryStore: KeyStorage {
     }
 }
 
-/// A stored key whose `keyData` is an Ed25519 seed, opened by `softwareOpener` in place of the Secure Enclave.
+/// A stored key whose Secure Enclave handle stores an Ed25519 seed, opened by `softwareOpener` in place of the Secure Enclave.
 func storedSoftwareKey(_ name: String) -> StoredKey {
     let key = Curve25519.Signing.PrivateKey()
     let publicKey = PublicKey.ed25519(key.publicKey.rawRepresentation)
-    return StoredKey(name: name, kind: .secureEnclave, publicBlob: publicKey.blob, comment: "", hosts: [], keyData: key.rawRepresentation)
+    return StoredKey(name: name, publicBlob: publicKey.blob, comment: "", hosts: [], material: .secureEnclave(handle: key.rawRepresentation))
 }
 
 let softwareOpener: Agent.Opener = { key throws(SignError) in
-    guard case let .ed25519(publicKey)? = key.publicKey else { throw .invalidKey("test keys are Ed25519") }
-    return try SoftwareSigner(.ed25519(seed: key.keyData, publicKey: publicKey))
+    guard case let .ed25519(publicKey)? = key.publicKey, case let .secureEnclave(handle) = key.material else {
+        throw .invalidKey("test keys are Ed25519")
+    }
+    return try SoftwareSigner(.ed25519(seed: handle, publicKey: publicKey))
 }
 
 func makeAgent(_ store: MemoryStore, lifetime: TimeInterval = 3600) async -> Agent {
@@ -176,19 +178,23 @@ final class GatedSigner: Signer {
     }
 }
 
-/// A wrapped Ed25519 key, sealed to `agreement` in place of a Secure Enclave key.
-func storedWrappedKey(_ name: String, to agreement: P256.KeyAgreement.PrivateKey) throws -> StoredKey {
+/// A wrapped Ed25519 key, sealed to software `P-256` and `ML-KEM-1024` keys in place of the Secure Enclave.
+func storedWrappedKey(_ name: String, p256: P256.KeyAgreement.PrivateKey, mlkem1024: MLKEM1024.PrivateKey) throws -> StoredKey {
     let key = try KeyImport.generate(.ed25519)
-    let wrapped = try Wrapping.seal(key, comment: name, to: agreement.publicKey)
-    return StoredKey(name: name, kind: .wrapped, publicBlob: key.publicKey.blob, comment: name, hosts: [], source: "test", keyData: Data(), wrapped: wrapped)
+    let recipient = HybridRecipient(p256: p256.publicKey, mlkem1024: mlkem1024.publicKey)
+    let wrapped = try Wrapping.seal(key, comment: name, to: recipient)
+    return StoredKey(
+        name: name, publicBlob: key.publicKey.blob, comment: name, hosts: [], source: "test",
+        material: .wrapped(p256Handle: Data(), mlkem1024Handle: Data(), sealed: wrapped)
+    )
 }
 
-/// Opens wrapped keys with `agreement`, as `Agent.openStored` does with the Secure Enclave key.
-func wrappedOpener(_ agreement: P256.KeyAgreement.PrivateKey) -> Agent.Opener {
+/// Opens wrapped keys with software `P-256` and `ML-KEM-1024` keys, as `Agent.openStored` does with Secure Enclave keys.
+func wrappedOpener(p256: P256.KeyAgreement.PrivateKey, mlkem1024: MLKEM1024.PrivateKey) -> Agent.Opener {
     { key throws(SignError) in
-        guard let wrapped = key.wrapped else { throw .invalidKey("no wrapped key") }
+        guard case let .wrapped(_, _, wrapped) = key.material else { throw .invalidKey("no wrapped key") }
         do {
-            return try SoftwareSigner(try Wrapping.open(wrapped, publicBlob: key.publicBlob, with: agreement).0)
+            return try SoftwareSigner(try Wrapping.open(wrapped, publicBlob: key.publicBlob, p256: p256, mlkem1024: mlkem1024).0)
         } catch let error as SignError {
             throw error
         } catch {
@@ -199,11 +205,12 @@ func wrappedOpener(_ agreement: P256.KeyAgreement.PrivateKey) -> Agent.Opener {
 
 @Suite struct WrappedKeys {
     @Test func aWrappedKeySigns() async throws {
-        let agreement = P256.KeyAgreement.PrivateKey()
+        let p256 = P256.KeyAgreement.PrivateKey()
+        let mlkem = try MLKEM1024.PrivateKey()
         let store = MemoryStore()
-        let stored = try storedWrappedKey("wrapped", to: agreement)
+        let stored = try storedWrappedKey("wrapped", p256: p256, mlkem1024: mlkem)
         try store.add(stored)
-        let agent = Agent(store: store, version: "test", lifetime: { 3600 }, opener: wrappedOpener(agreement))
+        let agent = Agent(store: store, version: "test", lifetime: { 3600 }, opener: wrappedOpener(p256: p256, mlkem1024: mlkem))
         await agent.reload()
         let signer = try #require(await agent.signer(for: stored.publicBlob))
         guard case let .ed25519(publicKey)? = stored.publicKey else {
@@ -215,14 +222,22 @@ func wrappedOpener(_ agreement: P256.KeyAgreement.PrivateKey) -> Agent.Opener {
     }
 
     @Test func aTamperedKeyFailsOnceThenLeavesTheList() async throws {
-        let agreement = P256.KeyAgreement.PrivateKey()
+        let p256 = P256.KeyAgreement.PrivateKey()
+        let mlkem = try MLKEM1024.PrivateKey()
         let store = MemoryStore()
-        var tampered = try storedWrappedKey("tampered", to: agreement)
-        let intact = try storedWrappedKey("intact", to: agreement)
-        tampered.wrapped?.ciphertext = try #require(intact.wrapped?.ciphertext)
+        var tampered = try storedWrappedKey("tampered", p256: p256, mlkem1024: mlkem)
+        let intact = try storedWrappedKey("intact", p256: p256, mlkem1024: mlkem)
+        guard case .wrapped(let p256Handle, let mlkemHandle, var tamperedSealed) = tampered.material,
+              case let .wrapped(_, _, intactSealed) = intact.material
+        else {
+            Issue.record("expected wrapped keys")
+            return
+        }
+        tamperedSealed.ciphertext = intactSealed.ciphertext
+        tampered.material = .wrapped(p256Handle: p256Handle, mlkem1024Handle: mlkemHandle, sealed: tamperedSealed)
         try store.add(tampered)
         try store.add(intact)
-        let agent = Agent(store: store, version: "test", lifetime: { 3600 }, opener: wrappedOpener(agreement))
+        let agent = Agent(store: store, version: "test", lifetime: { 3600 }, opener: wrappedOpener(p256: p256, mlkem1024: mlkem))
         await agent.reload()
         #expect(await agent.identities().count == 2)
 
@@ -233,6 +248,18 @@ func wrappedOpener(_ agreement: P256.KeyAgreement.PrivateKey) -> Agent.Opener {
 
         await agent.reload()
         #expect(await agent.identities().count == 2)
+    }
+
+    @Test func anRSARequestWithoutSHA2FlagsGetsFailureFromTheServer() async throws {
+        let rsaKey = try testRSAKey("rsa2048")
+        let agent = await makeAgent(MemoryStore())
+        #expect(await agent.add(rsaKey, comment: "rsa", constraints: Constraints()) == .success)
+        let server = Server(agent: agent)
+        #expect(await server.respond(to: .sign(keyBlob: rsaKey.publicKey.blob, data: Data("msg".utf8), flags: [])) == .failure)
+        guard case .signature = await server.respond(to: .sign(keyBlob: rsaKey.publicKey.blob, data: Data("msg".utf8), flags: .rsaSHA256)) else {
+            Issue.record("expected rsa-sha2-256 signature")
+            return
+        }
     }
 }
 
@@ -279,11 +306,12 @@ private func timeSignatures(socketPath: String, blob: Data, count: Int) -> [Dura
 
 @Suite struct WarmSignatures {
     @Test func aWrappedKeySignsFastOnceOpen() async throws {
-        let agreement = P256.KeyAgreement.PrivateKey()
+        let p256 = P256.KeyAgreement.PrivateKey()
+        let mlkem = try MLKEM1024.PrivateKey()
         let store = MemoryStore()
-        let stored = try storedWrappedKey("warm", to: agreement)
+        let stored = try storedWrappedKey("warm", p256: p256, mlkem1024: mlkem)
         try store.add(stored)
-        let agent = Agent(store: store, version: "test", lifetime: { 3600 }, opener: wrappedOpener(agreement))
+        let agent = Agent(store: store, version: "test", lifetime: { 3600 }, opener: wrappedOpener(p256: p256, mlkem1024: mlkem))
         let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("warm-\(UUID().uuidString.prefix(6))")
         defer { try? FileManager.default.removeItem(at: directory) }
         let path = directory.appendingPathComponent("agent").path

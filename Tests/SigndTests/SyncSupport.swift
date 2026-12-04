@@ -227,21 +227,28 @@ final class FakeCloud: CloudStore {
 /// The time of the `n`th second of a test.
 func at(_ n: Double) -> Date { Date(timeIntervalSince1970: 1_700_000_000 + n) }
 
-/// Opens a wrapped key whose `keyData` is a software P-256 key, in place of the Secure Enclave, which the runners lack.
+/// Opens a wrapped key whose material stores software `P-256` and `ML-KEM-1024` seeds, in place of the Secure Enclave, which the runners lack.
 let softwareOpen: KeyOpener = { key throws(SignError) in
-    guard let wrapped = key.wrapped, let agreement = try? P256.KeyAgreement.PrivateKey(rawRepresentation: key.keyData) else {
+    guard case let .wrapped(p256Handle, mlkemHandle, wrapped) = key.material,
+          let p256 = try? P256.KeyAgreement.PrivateKey(rawRepresentation: p256Handle),
+          let mlkem = try? MLKEM1024.PrivateKey(seedRepresentation: mlkemHandle, publicKey: nil)
+    else {
         throw .invalidKey("\(key.name) is not a software wrapped key")
     }
     do {
-        return try Wrapping.open(wrapped, publicBlob: key.publicBlob, with: agreement)
+        return try Wrapping.open(wrapped, publicBlob: key.publicBlob, p256: p256, mlkem1024: mlkem)
     } catch {
         throw .invalidKey("\(error)")
     }
 }
 
-/// Opens a sealed secret whose device handle is a software P-256 key, in place of the Secure Enclave.
+/// Opens a sealed secret whose device handles are software `P-256` and `ML-KEM-1024` keys, in place of the Secure Enclave.
 let softwareOpenSecret: SecretOpener = { sealed, device in
-    try Wrapping.open(sealed, with: P256.KeyAgreement.PrivateKey(rawRepresentation: device.handle))
+    try Wrapping.open(
+        sealed,
+        p256: P256.KeyAgreement.PrivateKey(rawRepresentation: device.p256Handle),
+        mlkem1024: MLKEM1024.PrivateKey(seedRepresentation: device.mlkem1024Handle, publicKey: nil)
+    )
 }
 
 /// An in-memory token store, for tests on runners that lack signd's keychain access group.
@@ -253,14 +260,16 @@ final class MemoryTokenStore: TokenStore {
     func delete() throws(StoreError) { token.withLock { $0 = nil } }
 }
 
-/// A local wrapped key sealed to a software key, and its private key.
+/// A local wrapped key sealed to software `P-256` and `ML-KEM-1024` keys, and its private key.
 func localWrappedKey(_ name: String, hosts: [String] = [], comment: String = "") throws -> (StoredKey, PrivateKey) {
     let privateKey = memoryKey()
-    let agreement = P256.KeyAgreement.PrivateKey()
-    let wrapped = try Wrapping.seal(privateKey, comment: comment, to: agreement.publicKey)
+    let p256 = P256.KeyAgreement.PrivateKey()
+    let mlkem = try MLKEM1024.PrivateKey()
+    let recipient = HybridRecipient(p256: p256.publicKey, mlkem1024: mlkem.publicKey)
+    let wrapped = try Wrapping.seal(privateKey, comment: comment, to: recipient)
     let key = StoredKey(
-        name: name, kind: .wrapped, publicBlob: privateKey.publicKey.blob, comment: comment, hosts: hosts, source: "import",
-        keyData: agreement.rawRepresentation, wrapped: wrapped
+        name: name, publicBlob: privateKey.publicKey.blob, comment: comment, hosts: hosts, source: "import",
+        material: .wrapped(p256Handle: p256.rawRepresentation, mlkem1024Handle: mlkem.seedRepresentation, sealed: wrapped)
     )
     return (key, privateKey)
 }
@@ -295,17 +304,28 @@ final class DeviceRig: Sendable {
     let store = MemoryStore()
     let tokens = MemoryTokenStore()
     let agreement = P256.KeyAgreement.PrivateKey()
+    let mlkem1024 = try! MLKEM1024.PrivateKey()
     let clock = TestClock()
     let changes = Counter()
     let stateURL: URL
     let service: SyncService
 
-    var device: DeviceKey { DeviceKey(handle: agreement.rawRepresentation, publicKey: agreement.publicKey.x963Representation) }
+    var recipient: HybridRecipient { HybridRecipient(p256: agreement.publicKey, mlkem1024: mlkem1024.publicKey) }
+
+    var device: DeviceKey {
+        DeviceKey(
+            p256Handle: agreement.rawRepresentation, p256PublicKey: agreement.publicKey.x963Representation,
+            mlkem1024Handle: mlkem1024.seedRepresentation, mlkem1024PublicKey: mlkem1024.publicKey.rawRepresentation
+        )
+    }
 
     init(cloud: FakeCloud?, name: String = "mac-a", random: Double = 0.5, interval: TimeInterval = 2) {
         self.cloud = cloud
         stateURL = FileManager.default.temporaryDirectory.appendingPathComponent("sync-state-\(UUID().uuidString).json")
-        let device = DeviceKey(handle: agreement.rawRepresentation, publicKey: agreement.publicKey.x963Representation)
+        let device = DeviceKey(
+            p256Handle: agreement.rawRepresentation, p256PublicKey: agreement.publicKey.x963Representation,
+            mlkem1024Handle: mlkem1024.seedRepresentation, mlkem1024PublicKey: mlkem1024.publicKey.rawRepresentation
+        )
         let clock = clock
         let changes = changes
         let tokens = tokens

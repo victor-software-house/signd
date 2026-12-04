@@ -141,3 +141,12 @@ private let noUpdates = UpdateStatus(settings: UpdateSettings(managed: noPlist, 
             == "the updater did not reply within 15 minutes; if signd status shows no newer check, restart it with: sudo launchctl kickstart -k system/com.victor-software-house.signd.updater"
     )
 }
+
+@Test func rsaCreateAndImportTriggerWarningsWhileModernTypesDoNot() throws {
+    #expect(KeyCommand.rsaWarning(for: KeyCommand.KeyType.rsa3072) != nil)
+    #expect(KeyCommand.rsaWarning(for: KeyCommand.KeyType.rsa4096) != nil)
+    #expect(KeyCommand.rsaWarning(for: KeyCommand.KeyType.secureEnclave) == nil)
+    #expect(KeyCommand.rsaWarning(for: KeyCommand.KeyType.ed25519) == nil)
+    #expect(KeyCommand.rsaWarning(for: try testRSAKey("rsa2048")) != nil)
+    #expect(KeyCommand.rsaWarning(for: try KeyImport.generate(.ed25519)) == nil)
+}

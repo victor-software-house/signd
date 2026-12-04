@@ -92,24 +92,29 @@ public struct KeychainStore: KeyStorage {
         do {
             let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
             let publicKey = PublicKey.ecdsa(.p256, key.publicKey.x963Representation)
-            return StoredKey(name: name, kind: .secureEnclave, publicBlob: publicKey.blob, comment: comment, hosts: hosts, keyData: key.dataRepresentation)
+            return StoredKey(
+                name: name, publicBlob: publicKey.blob, comment: comment, hosts: hosts,
+                material: .secureEnclave(handle: key.dataRepresentation)
+            )
         } catch {
             throw .secureEnclave("\(error)")
         }
     }
 
-    /// Seals `privateKey` to a new Secure Enclave key-agreement key, usable without a prompt after the first unlock.
+    /// Seals `privateKey` to new Secure Enclave `P-256` and `ML-KEM-1024` keys, usable without a prompt after the first unlock.
     public static func makeWrappedKey(name: String, privateKey: PrivateKey, comment: String, hosts: [String], source: String) throws(StoreError) -> StoredKey {
         guard SecureEnclave.isAvailable else { throw .secureEnclave("not available on this Mac") }
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, nil) else {
             throw .secureEnclave("access control refused")
         }
         do {
-            let agreement = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
-            let wrapped = try Wrapping.seal(privateKey, comment: comment, to: agreement.publicKey)
+            let p256 = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
+            let mlkem1024 = try SecureEnclave.MLKEM1024.PrivateKey(accessControl: access)
+            let recipient = HybridRecipient(p256: p256.publicKey, mlkem1024: mlkem1024.publicKey)
+            let wrapped = try Wrapping.seal(privateKey, comment: comment, to: recipient)
             return StoredKey(
-                name: name, kind: .wrapped, publicBlob: privateKey.publicKey.blob, comment: comment, hosts: hosts, source: source,
-                keyData: agreement.dataRepresentation, wrapped: wrapped
+                name: name, publicBlob: privateKey.publicKey.blob, comment: comment, hosts: hosts, source: source,
+                material: .wrapped(p256Handle: p256.dataRepresentation, mlkem1024Handle: mlkem1024.dataRepresentation, sealed: wrapped)
             )
         } catch {
             throw .secureEnclave("\(error)")

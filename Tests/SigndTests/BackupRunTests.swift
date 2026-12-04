@@ -154,12 +154,16 @@ private final class BackupRig: Sendable {
     let vault = FakeVault()
     let clock = TestClock()
     let agreement = P256.KeyAgreement.PrivateKey()
+    let mlkem1024 = try! MLKEM1024.PrivateKey()
     let cacheURL = FileManager.default.temporaryDirectory.appendingPathComponent("backup-cache-\(UUID().uuidString).json")
     let device: DeviceKey
     let run: BackupRun
 
     init(removal: BackupRemoval = .delete) throws {
-        let device = DeviceKey(handle: agreement.rawRepresentation, publicKey: agreement.publicKey.x963Representation)
+        let device = DeviceKey(
+            p256Handle: agreement.rawRepresentation, p256PublicKey: agreement.publicKey.x963Representation,
+            mlkem1024Handle: mlkem1024.seedRepresentation, mlkem1024PublicKey: mlkem1024.publicKey.rawRepresentation
+        )
         self.device = device
         let cloud = cloud
         let store = store
@@ -675,13 +679,15 @@ private func leasePayload(format: Int, expires: Date) -> Data {
 
 // MARK: Keys the SSH Key item cannot take, and 1Password errors
 
-/// A wrapped key of this Mac, sealed to a software key, for any key type.
+/// A wrapped key of this Mac, sealed to software `P-256` and `ML-KEM-1024` keys, for any key type.
 private func wrappedKey(_ name: String, _ privateKey: PrivateKey) throws -> StoredKey {
-    let agreement = P256.KeyAgreement.PrivateKey()
-    let wrapped = try Wrapping.seal(privateKey, comment: "\(name)@example", to: agreement.publicKey)
+    let p256 = P256.KeyAgreement.PrivateKey()
+    let mlkem = try MLKEM1024.PrivateKey()
+    let recipient = HybridRecipient(p256: p256.publicKey, mlkem1024: mlkem.publicKey)
+    let wrapped = try Wrapping.seal(privateKey, comment: "\(name)@example", to: recipient)
     return StoredKey(
-        name: name, kind: .wrapped, publicBlob: privateKey.publicKey.blob, comment: "\(name)@example", hosts: [], source: "import",
-        keyData: agreement.rawRepresentation, wrapped: wrapped
+        name: name, publicBlob: privateKey.publicKey.blob, comment: "\(name)@example", hosts: [], source: "import",
+        material: .wrapped(p256Handle: p256.rawRepresentation, mlkem1024Handle: mlkem.seedRepresentation, sealed: wrapped)
     )
 }
 
@@ -793,11 +799,13 @@ private func restoring(_ rig: BackupRig, into store: MemoryStore) -> BackupResto
         BackupRestore.Dependencies(
             tokens: rig.tokens, openVault: { _, _ in vault }, vault: { "signd" }, store: store,
             wrap: { (name, key, comment, hosts) throws(StoreError) -> StoredKey in
-                let agreement = P256.KeyAgreement.PrivateKey()
-                guard let wrapped = try? Wrapping.seal(key, comment: comment, to: agreement.publicKey) else { throw .corrupt(name) }
+                let p256 = P256.KeyAgreement.PrivateKey()
+                guard let mlkem = try? MLKEM1024.PrivateKey() else { throw .corrupt(name) }
+                let recipient = HybridRecipient(p256: p256.publicKey, mlkem1024: mlkem.publicKey)
+                guard let wrapped = try? Wrapping.seal(key, comment: comment, to: recipient) else { throw .corrupt(name) }
                 return StoredKey(
-                    name: name, kind: .wrapped, publicBlob: key.publicKey.blob, comment: comment, hosts: hosts, source: "backup",
-                    keyData: agreement.rawRepresentation, wrapped: wrapped
+                    name: name, publicBlob: key.publicKey.blob, comment: comment, hosts: hosts, source: "backup",
+                    material: .wrapped(p256Handle: p256.rawRepresentation, mlkem1024Handle: mlkem.seedRepresentation, sealed: wrapped)
                 )
             }
         )

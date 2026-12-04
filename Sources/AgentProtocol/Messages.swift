@@ -32,19 +32,19 @@ public struct SignFlags: OptionSet, Sendable, Equatable {
 }
 
 /// An RSA signature algorithm, as SSH names it.
+/// SHA-1 (`ssh-rsa`) is refused, matching OpenSSH 8.8 and later.
 public enum RSAAlgorithm: String, Sendable, Equatable {
     case sha512 = "rsa-sha2-512"
     case sha256 = "rsa-sha2-256"
-    case sha1 = "ssh-rsa"
 
-    /// The algorithm a sign request selects; SHA-512 wins when both flags are set.
-    public init(flags: SignFlags) {
+    /// The algorithm a sign request selects; SHA-512 wins when both flags are set, and nil when neither is set.
+    public init?(flags: SignFlags) {
         if flags.contains(.rsaSHA512) {
             self = .sha512
         } else if flags.contains(.rsaSHA256) {
             self = .sha256
         } else {
-            self = .sha1
+            return nil
         }
     }
 }

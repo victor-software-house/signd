@@ -2,27 +2,49 @@ import CryptoKit
 import Foundation
 import SSHEncoding
 
-/// A private key sealed with Hybrid Public Key Encryption (HPKE) to a key-agreement key, as a wrapped key's keychain item stores it.
+/// A private key sealed with Hybrid Public Key Encryption (HPKE) over `P-256` and `ML-KEM-1024`.
 public struct WrappedKey: Codable, Sendable, Equatable {
-    /// The sender's ephemeral public key, which the recipient needs to open the ciphertext.
-    public var encapsulatedKey: Data
+    /// The sender's ephemeral `P-256` public key.
+    public var p256EncapsulatedKey: Data
+    /// The `ML-KEM-1024` encapsulated ciphertext.
+    public var mlkemEncapsulatedKey: Data
     public var ciphertext: Data
 
-    public init(encapsulatedKey: Data, ciphertext: Data) {
-        self.encapsulatedKey = encapsulatedKey
+    public init(p256EncapsulatedKey p256: Data, mlkemEncapsulatedKey mlkem: Data, ciphertext: Data) {
+        self.p256EncapsulatedKey = p256
+        self.mlkemEncapsulatedKey = mlkem
         self.ciphertext = ciphertext
     }
 }
 
-/// A secret, such as the backup token, sealed with HPKE to a key-agreement key.
+/// A secret, such as the backup token, sealed with hybrid `P-256` and `ML-KEM-1024` HPKE.
 public struct SealedSecret: Codable, Sendable, Equatable {
-    /// The sender's ephemeral public key, which the recipient needs to open the ciphertext.
-    public var encapsulatedKey: Data
+    /// The sender's ephemeral `P-256` public key.
+    public var p256EncapsulatedKey: Data
+    /// The `ML-KEM-1024` encapsulated ciphertext.
+    public var mlkemEncapsulatedKey: Data
     public var ciphertext: Data
 
-    public init(encapsulatedKey: Data, ciphertext: Data) {
-        self.encapsulatedKey = encapsulatedKey
+    public init(p256EncapsulatedKey p256: Data, mlkemEncapsulatedKey mlkem: Data, ciphertext: Data) {
+        self.p256EncapsulatedKey = p256
+        self.mlkemEncapsulatedKey = mlkem
         self.ciphertext = ciphertext
+    }
+}
+
+/// A recipient's `P-256` and `ML-KEM-1024` public keys for hybrid HPKE wrapping.
+public struct HybridRecipient: Sendable {
+    public let p256: P256.KeyAgreement.PublicKey
+    public let mlkem1024: MLKEM1024.PublicKey
+
+    public init(p256: P256.KeyAgreement.PublicKey, mlkem1024: MLKEM1024.PublicKey) {
+        self.p256 = p256
+        self.mlkem1024 = mlkem1024
+    }
+
+    public init(p256X963: Data, mlkem1024Raw: Data) throws {
+        p256 = try P256.KeyAgreement.PublicKey(x963Representation: p256X963)
+        mlkem1024 = try MLKEM1024.PublicKey(rawRepresentation: mlkem1024Raw)
     }
 }
 
@@ -36,11 +58,12 @@ public enum WrappingError: Error, Sendable, Equatable, CustomStringConvertible {
     }
 }
 
-/// Seals and opens private keys with HPKE, so only the owner of one key-agreement key can read them.
+/// Seals and opens private keys and secrets with hybrid `P-256` and `ML-KEM-1024` HPKE (`RFC 9180` pre-shared key mode, `HKDF-SHA384`, `AES-GCM-256`).
 public enum Wrapping {
-    static let ciphersuite = HPKE.Ciphersuite.P256_SHA256_AES_GCM_256
-    static let info = Data("signd wrapped key v1".utf8)
-    static let secretInfo = Data("signd backup token v1".utf8)
+    static let ciphersuite = HPKE.Ciphersuite(kem: .P256_HKDF_SHA256, kdf: .HKDF_SHA384, aead: .AES_GCM_256)
+    static let pskDomain = Data("signd-hybrid-p256-mlkem1024".utf8)
+    static let info = Data("signd wrapped key p256-mlkem1024".utf8)
+    static let secretInfo = Data("signd backup token p256-mlkem1024".utf8)
 
     /// The key's type name and public blob, which bind the ciphertext to its public key.
     private static func authenticatedData(type: String, publicBlob: Data) -> Data {
@@ -50,21 +73,44 @@ public enum Wrapping {
         return data
     }
 
-    public static func seal(_ key: PrivateKey, comment: String, to recipient: P256.KeyAgreement.PublicKey) throws -> WrappedKey {
+    /// Binds both recipient public keys and the `ML-KEM-1024` ciphertext into the HPKE key schedule context.
+    private static func pskID(p256: P256.KeyAgreement.PublicKey, mlkem1024: MLKEM1024.PublicKey, mlkemEncapsulatedKey: Data) -> Data {
+        var transcript = pskDomain
+        transcript.append(p256.x963Representation)
+        transcript.append(mlkem1024.rawRepresentation)
+        transcript.append(mlkemEncapsulatedKey)
+        return Data(SHA384.hash(data: transcript))
+    }
+
+    public static func seal(_ key: PrivateKey, comment: String, to recipient: HybridRecipient) throws -> WrappedKey {
         var plaintext = Data()
         key.write(to: &plaintext)
         plaintext.appendString(comment)
         defer { plaintext.resetBytes(in: 0..<plaintext.count) }
-        var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: ciphersuite, info: info)
+        let encapsulation = try recipient.mlkem1024.encapsulate()
+        let id = pskID(p256: recipient.p256, mlkem1024: recipient.mlkem1024, mlkemEncapsulatedKey: encapsulation.encapsulated)
+        var sender = try HPKE.Sender(
+            recipientKey: recipient.p256, ciphersuite: ciphersuite, info: info,
+            presharedKey: encapsulation.sharedSecret, presharedKeyIdentifier: id
+        )
         let aad = authenticatedData(type: key.publicKey.keyType, publicBlob: key.publicKey.blob)
         let ciphertext = try sender.seal(plaintext, authenticating: aad)
-        return WrappedKey(encapsulatedKey: sender.encapsulatedKey, ciphertext: ciphertext)
+        return WrappedKey(p256EncapsulatedKey: sender.encapsulatedKey, mlkemEncapsulatedKey: encapsulation.encapsulated, ciphertext: ciphertext)
     }
 
     /// Opens a wrapped key and checks that it belongs to `publicBlob`.
-    public static func open(_ wrapped: WrappedKey, publicBlob: Data, with privateKey: some HPKEDiffieHellmanPrivateKey) throws -> (PrivateKey, String) {
+    public static func open<P256Key: HPKEDiffieHellmanPrivateKey, MLKEMKey: KEMPrivateKey>(
+        _ wrapped: WrappedKey, publicBlob: Data, p256: P256Key, mlkem1024: MLKEMKey
+    ) throws -> (PrivateKey, String)
+        where P256Key.PublicKey == P256.KeyAgreement.PublicKey, MLKEMKey.PublicKey == MLKEM1024.PublicKey
+    {
         guard let publicKey = PublicKey(blob: publicBlob) else { throw WrappingError.malformed("the public key is unreadable") }
-        var recipient = try HPKE.Recipient(privateKey: privateKey, ciphersuite: ciphersuite, info: info, encapsulatedKey: wrapped.encapsulatedKey)
+        let sharedSecret = try mlkem1024.decapsulate(wrapped.mlkemEncapsulatedKey)
+        let id = pskID(p256: p256.publicKey, mlkem1024: mlkem1024.publicKey, mlkemEncapsulatedKey: wrapped.mlkemEncapsulatedKey)
+        var recipient = try HPKE.Recipient(
+            privateKey: p256, ciphersuite: ciphersuite, info: info, encapsulatedKey: wrapped.p256EncapsulatedKey,
+            presharedKey: sharedSecret, presharedKeyIdentifier: id
+        )
         var plaintext = try recipient.open(wrapped.ciphertext, authenticating: authenticatedData(type: publicKey.keyType, publicBlob: publicBlob))
         defer { plaintext.resetBytes(in: 0..<plaintext.count) }
         var reader = Reader(plaintext)
@@ -77,30 +123,49 @@ public enum Wrapping {
 }
 
 extension Wrapping {
-    /// Seals bytes to a key-agreement key, under an info string of its own, so a sealed key never opens as a secret.
-    public static func seal(secret: Data, to recipient: P256.KeyAgreement.PublicKey) throws -> SealedSecret {
-        var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: ciphersuite, info: secretInfo)
+    /// Seals bytes to a hybrid recipient, under an info string of its own, so a sealed key never opens as a secret.
+    public static func seal(secret: Data, to recipient: HybridRecipient) throws -> SealedSecret {
+        let encapsulation = try recipient.mlkem1024.encapsulate()
+        let id = pskID(p256: recipient.p256, mlkem1024: recipient.mlkem1024, mlkemEncapsulatedKey: encapsulation.encapsulated)
+        var sender = try HPKE.Sender(
+            recipientKey: recipient.p256, ciphersuite: ciphersuite, info: secretInfo,
+            presharedKey: encapsulation.sharedSecret, presharedKeyIdentifier: id
+        )
         let ciphertext = try sender.seal(secret, authenticating: Data())
-        return SealedSecret(encapsulatedKey: sender.encapsulatedKey, ciphertext: ciphertext)
+        return SealedSecret(p256EncapsulatedKey: sender.encapsulatedKey, mlkemEncapsulatedKey: encapsulation.encapsulated, ciphertext: ciphertext)
     }
 
-    /// Opens a sealed secret with the device's key-agreement key.
-    public static func open(_ sealed: SealedSecret, with privateKey: some HPKEDiffieHellmanPrivateKey) throws -> Data {
-        var recipient = try HPKE.Recipient(privateKey: privateKey, ciphersuite: ciphersuite, info: secretInfo, encapsulatedKey: sealed.encapsulatedKey)
+    /// Opens a sealed secret with the device's `P-256` and `ML-KEM-1024` keys.
+    public static func open<P256Key: HPKEDiffieHellmanPrivateKey, MLKEMKey: KEMPrivateKey>(
+        _ sealed: SealedSecret, p256: P256Key, mlkem1024: MLKEMKey
+    ) throws -> Data
+        where P256Key.PublicKey == P256.KeyAgreement.PublicKey, MLKEMKey.PublicKey == MLKEM1024.PublicKey
+    {
+        let sharedSecret = try mlkem1024.decapsulate(sealed.mlkemEncapsulatedKey)
+        let id = pskID(p256: p256.publicKey, mlkem1024: mlkem1024.publicKey, mlkemEncapsulatedKey: sealed.mlkemEncapsulatedKey)
+        var recipient = try HPKE.Recipient(
+            privateKey: p256, ciphersuite: ciphersuite, info: secretInfo, encapsulatedKey: sealed.p256EncapsulatedKey,
+            presharedKey: sharedSecret, presharedKeyIdentifier: id
+        )
         return try recipient.open(sealed.ciphertext, authenticating: Data())
     }
 
-    /// Opens a sealed secret with the device's Secure Enclave key-agreement key, whose handle is `handle`.
-    public static func openSecret(_ sealed: SealedSecret, handle: Data) throws -> Data {
-        try open(sealed, with: SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: handle))
+    /// Opens a sealed secret with the device's Secure Enclave `P-256` and `ML-KEM-1024` keys.
+    public static func openSecret(_ sealed: SealedSecret, device: DeviceKey) throws -> Data {
+        let p256 = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: device.p256Handle)
+        let mlkem1024 = try SecureEnclave.MLKEM1024.PrivateKey(dataRepresentation: device.mlkem1024Handle)
+        return try open(sealed, p256: p256, mlkem1024: mlkem1024)
     }
 
-    /// Opens a stored wrapped key with its Secure Enclave key-agreement key, whose handle is `keyData`, and returns the private key and its comment.
+    /// Opens a stored wrapped key with its Secure Enclave `P-256` and `ML-KEM-1024` handles, and returns the private key and its comment.
     public static func openStored(_ key: StoredKey) throws(SignError) -> (PrivateKey, String) {
-        guard let wrapped = key.wrapped else { throw .invalidKey("\(key.name) has no wrapped key") }
+        guard case let .wrapped(p256Handle, mlkem1024Handle, wrapped) = key.material else {
+            throw .invalidKey("\(key.name) is not a wrapped key")
+        }
         do {
-            let agreement = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: key.keyData)
-            return try open(wrapped, publicBlob: key.publicBlob, with: agreement)
+            let p256 = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: p256Handle)
+            let mlkem1024 = try SecureEnclave.MLKEM1024.PrivateKey(dataRepresentation: mlkem1024Handle)
+            return try open(wrapped, publicBlob: key.publicBlob, p256: p256, mlkem1024: mlkem1024)
         } catch {
             throw .invalidKey("\(error)")
         }
@@ -108,7 +173,7 @@ extension Wrapping {
 }
 
 extension SoftwareSigner {
-    /// Opens a wrapped key with its Secure Enclave key-agreement key, whose handle is `keyData`.
+    /// Opens a wrapped key with its Secure Enclave `P-256` and `ML-KEM-1024` handles.
     public init(opening key: StoredKey) throws(SignError) {
         try self.init(Wrapping.openStored(key).0)
     }

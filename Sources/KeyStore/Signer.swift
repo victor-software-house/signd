@@ -107,14 +107,17 @@ public struct SoftwareSigner: Signer {
             case let .p521(key):
                 return .ecdsa(curve: .p521, raw: try key.signature(for: data).rawRepresentation)
             case let .rsa(key):
-                let algorithm = RSAAlgorithm(flags: flags)
+                guard let algorithm = RSAAlgorithm(flags: flags) else {
+                    throw SignError.failed("RSA SHA-1 (ssh-rsa) signatures are disabled; use rsa-sha2-256 or rsa-sha2-512")
+                }
                 let signature = switch algorithm {
                 case .sha512: try key.signature(for: SHA512.hash(data: data), padding: .insecurePKCS1v1_5)
                 case .sha256: try key.signature(for: SHA256.hash(data: data), padding: .insecurePKCS1v1_5)
-                case .sha1: try key.signature(for: Insecure.SHA1.hash(data: data), padding: .insecurePKCS1v1_5)
                 }
                 return Signature(algorithm: algorithm.rawValue, bytes: signature.rawRepresentation)
             }
+        } catch let error as SignError {
+            throw error
         } catch {
             throw .failed("\(error)")
         }

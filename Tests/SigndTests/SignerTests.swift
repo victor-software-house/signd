@@ -51,7 +51,7 @@ func testRSAKey(_ name: String) throws -> PrivateKey {
         #expect(key.publicKey.isValidSignature(raw, for: data))
     }
 
-    @Test(arguments: [(SignFlags.rsaSHA256, "rsa-sha2-256"), (.rsaSHA512, "rsa-sha2-512"), (SignFlags(), "ssh-rsa")])
+    @Test(arguments: [(SignFlags.rsaSHA256, "rsa-sha2-256"), (.rsaSHA512, "rsa-sha2-512")])
     func rsaSignsWithTheRequestedHash(flags: SignFlags, algorithm: String) throws {
         let privateKey = try testRSAKey("rsa2048")
         guard case let .rsa(n, e, _, _, _, _) = privateKey else { return }
@@ -62,9 +62,16 @@ func testRSAKey(_ name: String) throws -> PrivateKey {
         let valid = switch algorithm {
         case "rsa-sha2-256": publicKey.isValidSignature(bytes, for: SHA256.hash(data: data), padding: .insecurePKCS1v1_5)
         case "rsa-sha2-512": publicKey.isValidSignature(bytes, for: SHA512.hash(data: data), padding: .insecurePKCS1v1_5)
-        default: publicKey.isValidSignature(bytes, for: Insecure.SHA1.hash(data: data), padding: .insecurePKCS1v1_5)
+        default: false
         }
         #expect(valid)
+    }
+
+    @Test func rsaWithoutSHA2FlagsIsRefused() throws {
+        let privateKey = try testRSAKey("rsa2048")
+        #expect(throws: SignError.self) {
+            try SoftwareSigner(privateKey).sign(data, flags: [])
+        }
     }
 
     @Test func rsaUnder2048BitsIsRefused() throws {
