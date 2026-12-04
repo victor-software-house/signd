@@ -10,7 +10,12 @@ fail() {
 }
 
 mkdir -p build
-printf '%s' "${SIGND_PROVISIONING_PROFILE:?}" | base64 -d > build/signd.provisionprofile
+if [ -n "${MACOS_PROFILE_PATH:-}" ] && [ -f "$MACOS_PROFILE_PATH" ]; then
+  cp "$MACOS_PROFILE_PATH" build/signd.provisionprofile
+else
+  raw_profile="${MACOS_PROVISIONING_PROFILE:-${SIGND_PROVISIONING_PROFILE:?}}"
+  printf '%s' "$raw_profile" | base64 -d > build/signd.provisionprofile
+fi
 security cms -D -i build/signd.provisionprofile > build/profile.plist
 uuid=$(plutil -extract UUID raw -o - build/profile.plist)
 team=$(plutil -extract TeamIdentifier.0 raw -o - build/profile.plist)
@@ -34,5 +39,7 @@ profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 mkdir -p "$profiles"
 cp build/signd.provisionprofile "$profiles/$uuid.provisionprofile"
 # project.yml gives SIGND_TEAM to the Signd target alone; a package target that took the team would fail the archive.
-printf 'SIGND_TEAM=%s\nSIGND_PROFILE_UUID=%s\n' "$team" "$uuid" >> "${GITHUB_ENV:?}"
+if [ -n "${GITHUB_ENV:-}" ]; then
+  printf 'SIGND_TEAM=%s\nSIGND_PROFILE_UUID=%s\n' "$team" "$uuid" >> "$GITHUB_ENV"
+fi
 echo "✔ the profile is installed and lists $CLOUDKIT_CONTAINER"

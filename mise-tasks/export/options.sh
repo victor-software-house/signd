@@ -17,13 +17,13 @@ cat > build/ExportOptions.plist <<EOF
 	<key>signingCertificate</key>
 	<string>Developer ID Application</string>
 	<key>teamID</key>
-	<string>${SIGND_TEAM:?run package:profile first}</string>
+	<string>${MACOS_TEAM_ID:-${SIGND_TEAM:?run package:profile first}}</string>
 	<key>iCloudContainerEnvironment</key>
 	<string>Production</string>
 	<key>provisioningProfiles</key>
 	<dict>
 		<key>com.victor-software-house.signd</key>
-		<string>${SIGND_PROFILE_UUID:?run package:profile first}</string>
+		<string>${MACOS_PROFILE_UUID:-${SIGND_PROFILE_UUID:?run package:profile first}}</string>
 	</dict>
 </dict>
 </plist>
