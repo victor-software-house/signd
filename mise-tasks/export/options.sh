@@ -4,6 +4,10 @@
 # The repository has no team.
 # The export sets the container to Production.
 set -eu
+if [ -f build/profile.env ]; then
+  # shellcheck disable=SC1091
+  . ./build/profile.env
+fi
 mkdir -p build
 cat > build/ExportOptions.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

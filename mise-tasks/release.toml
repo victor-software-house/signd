@@ -1,4 +1,4 @@
-[package]
+["release:package"]
 description = "Validate profile, build and notarize signd.pkg and Signd.app.zip, sign signd.mobileconfig, and check package invariants"
 run = [
   { task = "package:profile" },

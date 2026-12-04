@@ -39,7 +39,8 @@ profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 mkdir -p "$profiles"
 cp build/signd.provisionprofile "$profiles/$uuid.provisionprofile"
 # project.yml gives SIGND_TEAM to the Signd target alone; a package target that took the team would fail the archive.
+printf 'SIGND_TEAM=%s\nSIGND_PROFILE_UUID=%s\n' "$team" "$uuid" > build/profile.env
 if [ -n "${GITHUB_ENV:-}" ]; then
-  printf 'SIGND_TEAM=%s\nSIGND_PROFILE_UUID=%s\n' "$team" "$uuid" >> "$GITHUB_ENV"
+  cat build/profile.env >> "$GITHUB_ENV"
 fi
 echo "✔ the profile is installed and lists $CLOUDKIT_CONTAINER"

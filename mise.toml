@@ -73,23 +73,6 @@ run = """\
   COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES \
   COMPILATION_CACHE_CAS_PATH=\"$HOME/Library/Caches/CompilationCache.noindex\""""
 
-[tasks.archive]
-description = "Archive the Signd scheme in Release into build/Signd.xcarchive, signed manually with the Developer ID identity and the profile package:profile installed"
-depends = ["generate"]
-# SIGND_TEAM and SIGND_PROFILE_UUID come from package:profile, and project.yml applies them to the Signd target only.
-# The version comes from VERSION.
-run = [
-  "rm -rf build/Signd.xcarchive",
-  """\
-    xcodebuild archive -project Signd.xcodeproj -scheme Signd \
-    -configuration Release -archivePath build/Signd.xcarchive \
-    OTHER_CODE_SIGN_FLAGS=--timestamp \
-    SIGND_TEAM=\"${MACOS_TEAM_ID:-${SIGND_TEAM:?run package:profile first}}\" \
-    SIGND_PROFILE_UUID=\"${MACOS_PROFILE_UUID:-${SIGND_PROFILE_UUID:?run package:profile first}}\" \
-    MARKETING_VERSION=\"$(cat VERSION)\" \
-    CURRENT_PROJECT_VERSION=\"$(cat VERSION)\"""",
-]
-
 [tasks.export]
 description = "Export build/Signd.xcarchive as the Developer ID Signd.app in build/export"
 depends = ["archive", "export:options"]
