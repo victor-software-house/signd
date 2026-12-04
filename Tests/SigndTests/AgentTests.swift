@@ -227,7 +227,7 @@ func wrappedOpener(p256: P256.KeyAgreement.PrivateKey, mlkem1024: MLKEM1024.Priv
         let store = MemoryStore()
         var tampered = try storedWrappedKey("tampered", p256: p256, mlkem1024: mlkem)
         let intact = try storedWrappedKey("intact", p256: p256, mlkem1024: mlkem)
-        guard case var .wrapped(p256Handle, mlkemHandle, tamperedSealed) = tampered.material,
+        guard case .wrapped(let p256Handle, let mlkemHandle, var tamperedSealed) = tampered.material,
               case let .wrapped(_, _, intactSealed) = intact.material
         else {
             Issue.record("expected wrapped keys")
