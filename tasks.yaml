@@ -128,6 +128,17 @@ queue:
     acceptance:
       - openspec/changes/tls-identities/tasks.md has every task checked off with its proof.
     plan: openspec/changes/tls-identities/proposal.md
+
+  - id: SGD-021
+    title: Hybrid post-quantum key wrapping and RSA SHA-1 refusal
+    scope: security
+    outcome: >-
+      Wrapped keys and backup tokens seal to Secure Enclave P-256 and ML-KEM-1024,
+      and RSA SHA-1 signing is refused.
+    blocked_by: []
+    acceptance:
+      - Every task in openspec/changes/post-quantum-hardening/tasks.md is checked off with evidence.
+    plan: openspec/changes/post-quantum-hardening/proposal.md
 archive:
   - id: SGD-008
     title: Terminal output with Noora
