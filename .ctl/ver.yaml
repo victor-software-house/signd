@@ -2,11 +2,25 @@
 # verctl renders Sources/SigndCLI/Version.swift from it, with the template
 # .ctl/templates/Version.swift.jinja, and `signd --version` prints it.
 # publisher none releases it on GitHub only.
-# The Release workflow attaches signd.pkg to that release.
+# The macOS job builds the three signed files and hands `build` to `verctl release`.
 packages:
   - name: signd
     path: VERSION
     publisher: none
+
+assets:
+  pkg:
+    format: raw
+    name: signd.pkg
+    external: true
+  app:
+    format: raw
+    name: Signd.app.zip
+    external: true
+  mobileconfig:
+    format: raw
+    name: signd.mobileconfig
+    external: true
 
 # Maintainers and Apps a changelog never credits.
 changelog:
