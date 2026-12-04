@@ -16,15 +16,14 @@ Neither key leaves the chip, and signd needs no new package.
 
 ## What Changes
 
-- Each Mac makes a `SecureEnclave.MLKEM1024` key beside its `SecureEnclave.P256` key and keeps its device id.
-- `Device` records add an optional `mlkem1024PublicKey` field.
-- [`Wrapping.swift`][wrapping] seals keys and secrets with hybrid HPKE using both Secure Enclave keys (`HKDF-SHA384` and `AES-GCM-256`).
-- Hybrid copies store a tagged byte sequence inside `encapsulatedKey`.
-  An older Mac that re-saves a record keeps that field as is.
-- [`KeychainStore.swift`][keychain-store] wraps each new local key with fresh `P-256` and `ML-KEM-1024` Secure Enclave keys.
-  Older local items still open and upgrade when the agent reloads.
-- [`SyncCheck.swift`][sync-check] re-seals old `Key` and `Backup` copies to hybrid form once a Mac publishes its `ML-KEM-1024` key.
-- [`Messages.swift`][messages] and [`Signer.swift`][signer] refuse SHA-1 RSA requests with `SSH_AGENT_FAILURE` and log why.
+- signd has no external users yet, so this change updates wrapped-key and CloudKit formats in place with no backward compatibility.
+  The release ships as a patch bump (`signd: patch`).
+- Existing Secure Enclave SSH signing keys stay intact in the keychain and need no change.
+- Each device stores both a `SecureEnclave.P256` key and a `SecureEnclave.MLKEM1024` key, and publishes both public keys in its `Device` record.
+- [`Wrapping.swift`][wrapping] seals wrapped keys and sealed secrets only with hybrid HPKE combining Secure Enclave `P-256` and Secure Enclave `ML-KEM-1024` (`HKDF-SHA384` and `AES-GCM-256`).
+- `WrappedKey` and `SealedSecret` carry typed `p256EncapsulatedKey`, `mlkemEncapsulatedKey`, and `ciphertext` fields.
+- [`KeychainStore.swift`][keychain-store] wraps each local key with fresh `P-256` and `ML-KEM-1024` Secure Enclave handles.
+- [`Messages.swift`][messages] drops `.sha1` from `RSAAlgorithm`, [`Signer.swift`][signer] fails flagless RSA requests, and [`Server.swift`][server] logs the refusal and answers `SSH_AGENT_FAILURE`.
   `rsa-sha2-256` and `rsa-sha2-512` keep working.
 - Creating or importing an RSA key prints a warning to stderr and leaves stdout unchanged.
 
@@ -38,21 +37,20 @@ None.
 
 ### Modified Capabilities
 
-- `icloud-sync`: device records publish `ML-KEM-1024` public keys, and `Key` and `Backup` records seal and upgrade copies to hybrid form.
-- `key-import`: new wrapped keys bind to both Secure Enclave keys, and RSA create and import warn on stderr.
-- `key-store`: old local wrapped keys upgrade to hybrid form after first unlock.
+- `icloud-sync`: device records publish `P-256` and `ML-KEM-1024` public keys, and `Key` and `Backup` records seal copies only with hybrid HPKE.
+- `key-import`: wrapped keys bind to both Secure Enclave keys, and RSA create and import warn on stderr.
 - `agent-protocol`: RSA signing requires SHA-256 or SHA-512 flags and refuses SHA-1.
 
 ## Impact
 
 - Changed modules: `AgentProtocol`, `KeyStore`, `Sync`, `SigndCLI`, and `SigndTests`.
 - [`cloudkit/schema.ckdb`][schema] needs no change, because each record stores JSON in one encrypted bytes field.
-- Rolling updates stay safe across Macs; old read and seal code documents when it can go.
+- Cutover runs once by hand after updating all Macs: reset old CloudKit records, restore wrapped keys, and rotate the backup token and shared keys.
 - `mise run e2e:hardware` checks the Secure Enclave path on Apple silicon.
 
 [wrapping]: ../../../Sources/KeyStore/Wrapping.swift
 [signer]: ../../../Sources/KeyStore/Signer.swift
+[server]: ../../../Sources/AgentServer/Server.swift
 [keychain-store]: ../../../Sources/KeyStore/KeychainStore.swift
-[sync-check]: ../../../Sources/Sync/SyncCheck.swift
 [messages]: ../../../Sources/AgentProtocol/Messages.swift
 [schema]: ../../../cloudkit/schema.ckdb

@@ -19,11 +19,11 @@ It uses [RFC 9180][rfc9180] HPKE pre-shared key (PSK) mode with `HPKE.Ciphersuit
 Sealing runs in three steps:
 
 1. Encapsulate to the recipient's `MLKEM1024.PublicKey` to get the 1,568-byte ciphertext `ct_mlkem` and 32-byte `sharedSecret`.
-2. Hash `SHA384("signd-hybrid-p256-mlkem1024-v1" || pk_p256_x963 || pk_mlkem_raw || ct_mlkem)` as `pskID`.
+2. Hash `SHA384("signd-hybrid-p256-mlkem1024" || pk_p256_x963 || pk_mlkem_raw || ct_mlkem)` as `pskID`.
    Both public keys and `ct_mlkem` bind into the HPKE key schedule, so `pskID` never needs to be sent.
 3. Seal with `HPKE.Sender` using `presharedKey: sharedSecret`, `presharedKeyIdentifier: pskID`, and domain-tagged `info`:
-   - `"signd wrapped key v2"` for wrapped keys, with `(keyType, publicBlob)` as associated data;
-   - `"signd backup token v2"` for sealed secrets, with empty associated data.
+   - `"signd wrapped key v1"` for wrapped keys, with `(keyType, publicBlob)` as associated data;
+   - `"signd backup token v1"` for sealed secrets, with empty associated data.
 
 Opening runs both halves in the Secure Enclave:
 
@@ -39,51 +39,41 @@ Each copy grows by about 1.6 KiB, far below CloudKit's 1 MiB record limit.
 Generic parameters take `some HPKEDiffieHellmanPrivateKey` and `some KEMPrivateKey`.
 Unit tests on runners without a Secure Enclave run the exact same code with software `P-256` and `ML-KEM-1024` keys.
 
-### 2. Self-describing `encapsulatedKey` for rolling updates
+### 2. Clean in-place formats with no backward compatibility
 
-Older releases decode [`KeyPayload`][records] and [`BackupPayload`][records] only when `format == 1`.
-Their `WrappedKey` and `SealedSecret` types have only `encapsulatedKey` and `ciphertext`.
-If an older Mac re-saves a record, `JSONEncoder` drops any unknown extra field on sibling entries.
+signd is at `0.0.x` with no external users, so stored and CloudKit formats update in place with no classical fallback and no format version bump.
+The release ships as a `signd: patch` bump.
 
-To stay safe across mixed versions, `WrappedKey` and `SealedSecret` keep those two fields and tag the version inside `encapsulatedKey`:
+`WrappedKey` and `SealedSecret` carry three typed fields:
 
-| Envelope | Prefix | Length | Layout |
-|:--|:--|:--|:--|
-| Old `P-256` (v1) | `0x04` | 65 bytes | Uncompressed X9.63 `P-256` ephemeral public key |
-| Hybrid `P-256` + `ML-KEM-1024` (v2) | `0x02` | 1,634 bytes | `0x02 \|\| p256_x963 (65 bytes, 0x04...) \|\| mlkem1024_ct (1,568 bytes)` |
+- `p256EncapsulatedKey`: 65-byte uncompressed X9.63 `P-256` ephemeral public key;
+- `mlkemEncapsulatedKey`: 1,568-byte `ML-KEM-1024` encapsulated ciphertext;
+- `ciphertext`: `AES-256-GCM` ciphertext and tag.
 
-Both types parse `encapsulatedKey` into a closed `EnvelopeFormat` enum and reject any other tag or length as `WrappingError.malformed`.
-An older Mac keeps another Mac's 1,634-byte `encapsulatedKey` byte for byte on re-save, while opening its own 65-byte v1 copy.
+`DeviceKey` couples `p256Handle`, `p256PublicKey`, `mlkem1024Handle`, and `mlkem1024PublicKey`.
+`DeviceKey.recordName` hashes `p256PublicKey || mlkem1024PublicKey`, binding the record name to both public keys.
+`DeviceKeyStore` stores both Secure Enclave handles in one binary property list under `com.victor-software-house.signd.device` (`account: device`) with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and `.privateKeyUsage`.
 
-### 3. Device keys and local keychain items
+[`DevicePayload`][records] and [`DeviceEntry`][sync-state] require both `publicKey` (65 bytes) and `mlkem1024PublicKey` (1,568 bytes).
+[`SyncState`][sync-state] keeps `currentFormat = 2`; `SyncState.load` resets any old `sync.json` missing `mlkem1024PublicKey` on first launch.
 
-`DeviceKeyStore` leaves the `device` keychain item as is for the `P-256` handle.
-It stores the `ML-KEM-1024` handle in a sibling item (`device-mlkem1024`) with the same access control.
-`DeviceKey.recordName` stays `device-<sha256(p256PublicKey)[0..16]>`, so device ids do not change.
+### 3. Local keychain compatibility for Secure Enclave keys
 
-`DevicePayload` keeps `format = 1` and adds an optional `mlkem1024PublicKey: Data?` field (1,568 bytes).
-Older releases ignore that field when decoding a `Device` record.
+[`StoredKey`][stored-key] keeps its existing fields so existing `KeyKind.secureEnclave` SSH signing keys stay readable with no re-creation or host re-registration.
+It adds `pqKeyData: Data?` for the Secure Enclave `ML-KEM-1024` handle of `.wrapped` keys (`nil` for `.secureEnclave`).
 
-[`StoredKey`][stored-key] adds an optional `pqKeyData: Data?` field for the Secure Enclave `ML-KEM-1024` handle:
+`KeychainStore.makeWrappedKey` generates fresh `P-256` and `ML-KEM-1024` Secure Enclave handles and seals with hybrid HPKE.
+Shared keys placed by [`SyncCheck.swift`][sync-check] store `device.p256Handle` and `device.mlkem1024Handle`.
+`Wrapping.openStored` requires `pqKeyData` and refuses any classical wrapped item.
 
-- `KeychainStore.makeWrappedKey` makes fresh `P-256` and `ML-KEM-1024` handles and seals with hybrid v2.
-- Shared keys from [`SyncCheck.swift`][sync-check] store `device.p256Handle` and `device.mlkem1024Handle`.
-- Older local items (`pqKeyData == nil`) still open through `Wrapping.openStored`.
-  On reload after first unlock, non-shared v1 keys re-wrap in place under new hybrid Secure Enclave handles.
+### 4. One-time cutover and secret rotation
 
-### 4. Automatic CloudKit upgrade and `SyncState` format 3
+Switching an account to the hybrid release runs once by hand rather than through migration code:
 
-[`SyncState`][sync-state] bumps `currentFormat` from `2` to `3`.
-`DeviceEntry` gains `mlkem1024PublicKey: Data?`, and `KeyEntry` and `BackupEntry` gain `pqSealedFor: [String]`.
-`SyncState.load` resets older state files, so each Mac does one full zone read on upgrade, publishes its `ML-KEM-1024` key, and finds all v1 copies.
-
-On each check:
-
-- For each device with `mlkem1024PublicKey`, [`SyncCheck.swift`][sync-check] seals hybrid v2 when the device has no copy or still has a v1 copy.
-- For a device without `mlkem1024PublicKey`, [`SyncCheck.swift`][sync-check] seals v1 so that Mac keeps working until it updates.
-- Once every copy is hybrid v2, `pqSealedFor` matches and unchanged checks go back to one request.
-
-Drop v1 seal and read support once every active Mac runs a hybrid release and no v1 copy remains in CloudKit or local keychains.
+1. Update every Mac to the new patch release.
+2. Delete old CloudKit records through System Settings and remove old wrapped keys and the old `device` keychain item.
+   Leave Secure Enclave keys as is.
+3. Log in to backup with a newly rotated 1Password service account token, restore wrapped keys, and rotate shared SSH keys where desired.
 
 ### 5. Legacy SHA-1 refusal and warnings
 
@@ -97,7 +87,8 @@ Stdout stays unchanged for public keys and `--json`.
 
 ## Risks
 
-- An unupgraded Mac keeps v1 copies in CloudKit until it updates; sync continues normally meanwhile.
+- Re-sealing alone never protects classical ciphertexts already captured from CloudKit before the upgrade.
+  To close prior exposure, the cutover rotates the 1Password backup token and recommends rotating previously shared SSH keys.
 - Keychain items grow by about 3.5 KiB per wrapped key (1,833-byte handle plus 1,568-byte ciphertext).
   Hardware tests verify that items save and unlock fast on Apple silicon.
 - Any old client that sends no RSA SHA-2 agent flags can no longer sign with RSA keys.

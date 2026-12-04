@@ -3,7 +3,7 @@
 ### Requirement: signd signs with the requested hash
 
 signd SHALL answer "sign" for a key it serves.
-For a Rivest-Shamir-Adleman (RSA) key, it SHALL use SHA-512 when the flags carry 4 and SHA-256 when they carry 2.
+For a Rivest–Shamir–Adleman (RSA) key, it SHALL use SHA-512 when the flags carry 4 and SHA-256 when they carry 2.
 When the flags carry neither, signd SHALL refuse the request with `SSH_AGENT_FAILURE` and log why, instead of signing with SHA-1.
 
 #### Scenario: A signature verifies
