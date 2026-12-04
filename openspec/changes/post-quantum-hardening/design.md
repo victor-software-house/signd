@@ -21,9 +21,9 @@ Sealing runs in three steps:
 1. Encapsulate to the recipient's `MLKEM1024.PublicKey` to get the 1,568-byte ciphertext `ct_mlkem` and 32-byte `sharedSecret`.
 2. Hash `SHA384("signd-hybrid-p256-mlkem1024" || pk_p256_x963 || pk_mlkem_raw || ct_mlkem)` as `pskID`.
    Both public keys and `ct_mlkem` bind into the HPKE key schedule, so `pskID` never needs to be sent.
-3. Seal with `HPKE.Sender` using `presharedKey: sharedSecret`, `presharedKeyIdentifier: pskID`, and domain-tagged `info`:
-   - `"signd wrapped key v1"` for wrapped keys, with `(keyType, publicBlob)` as associated data;
-   - `"signd backup token v1"` for sealed secrets, with empty associated data.
+3. Seal with `HPKE.Sender` using `presharedKey: sharedSecret`, `presharedKeyIdentifier: pskID`, and scheme-tagged `info`:
+   - `"signd wrapped key p256-mlkem1024"` for wrapped keys, with `(keyType, publicBlob)` as associated data;
+   - `"signd backup token p256-mlkem1024"` for sealed secrets, with empty associated data.
 
 Opening runs both halves in the Secure Enclave:
 
@@ -73,7 +73,9 @@ Switching an account to the hybrid release runs once by hand rather than through
 1. Update every Mac to the new patch release.
 2. Delete old CloudKit records through System Settings and remove old wrapped keys and the old `device` keychain item.
    Leave Secure Enclave keys as is.
-3. Log in to backup with a newly rotated 1Password service account token, restore wrapped keys, and rotate shared SSH keys where desired.
+3. Log in to backup with a newly rotated 1Password service account token and restore wrapped keys.
+4. Rotate every SSH key previously shared through CloudKit and register the new public keys on their hosts.
+   Any key kept unrotated stays exposed through earlier classical CloudKit ciphertexts and must be noted as accepted risk.
 
 ### 5. Legacy SHA-1 refusal and warnings
 
@@ -87,8 +89,8 @@ Stdout stays unchanged for public keys and `--json`.
 
 ## Risks
 
-- Re-sealing alone never protects classical ciphertexts already captured from CloudKit before the upgrade.
-  To close prior exposure, the cutover rotates the 1Password backup token and recommends rotating previously shared SSH keys.
+- Switching to hybrid sealing never protects classical ciphertexts already captured from CloudKit before the upgrade.
+  Step 4 above rotates the 1Password backup token and previously shared SSH keys to close that exposure.
 - Keychain items grow by about 3.5 KiB per wrapped key (1,833-byte handle plus 1,568-byte ciphertext).
   Hardware tests verify that items save and unlock fast on Apple silicon.
 - Any old client that sends no RSA SHA-2 agent flags can no longer sign with RSA keys.

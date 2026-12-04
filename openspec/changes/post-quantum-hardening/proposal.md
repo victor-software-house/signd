@@ -45,7 +45,7 @@ None.
 
 - Changed modules: `AgentProtocol`, `KeyStore`, `Sync`, `SigndCLI`, and `SigndTests`.
 - [`cloudkit/schema.ckdb`][schema] needs no change, because each record stores JSON in one encrypted bytes field.
-- Cutover runs once by hand after updating all Macs: reset old CloudKit records, restore wrapped keys, and rotate the backup token and shared keys.
+- Cutover runs once by hand after updating all Macs: reset old CloudKit records, rotate the backup token, restore wrapped keys, and rotate previously shared keys.
 - `mise run e2e:hardware` checks the Secure Enclave path on Apple silicon.
 
 [wrapping]: ../../../Sources/KeyStore/Wrapping.swift

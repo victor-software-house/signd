@@ -29,7 +29,8 @@
 - [ ] 4.1 Update [`README.md`][readme] and add a `.changeset` patch fragment (`signd: patch`).
   Verify CI passes.
 - [ ] 4.2 Run `mise run e2e:hardware` on Apple silicon and complete the one-time cutover.
-  Reset old CloudKit records, rotate the 1Password backup token, restore wrapped keys, and rotate shared keys as needed.
+  Reset old CloudKit records, rotate the 1Password backup token, and restore wrapped keys.
+  Rotate previously shared SSH keys, or note any kept key as accepted risk.
   Verify hardware checks pass and record the patch release and UTC date here.
 
 [wrapping]: ../../../Sources/KeyStore/Wrapping.swift
