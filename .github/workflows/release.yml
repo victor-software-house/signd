@@ -1,13 +1,12 @@
 name: Release
 
 # Every push to main runs verctl to open or update the Version PR.
-# It does not publish a release there.
+# It does not publish a release there because signd declares external macOS assets.
 #
-# A merged Version PR sets VERSION and CHANGELOG.md with no published release yet.
-# The macOS job then builds and signs signd.pkg, Signd.app.zip and signd.mobileconfig.
-#
-# It puts those files on a draft release at HEAD and runs `verctl release` to publish it.
-# That way locked GitHub releases keep every file.
+# When `verctl status` reports a pending release, the macOS job builds and signs
+# signd.pkg, Signd.app.zip and signd.mobileconfig.
+# `verctl release` then opens the draft release, uploads every declared file from
+# `build/`, and publishes the release atomically for immutable GitHub releases.
 # The tap job then points the Homebrew cask at the new tag.
 #
 # A manual run with publish off builds the package, the zipped app and the profile from
@@ -64,42 +63,43 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write # verctl status lists draft releases to check pending assets
     outputs:
-      version: ${{ steps.plan.outputs.version }}
-      build: ${{ steps.plan.outputs.build }}
-      ref: ${{ steps.plan.outputs.ref }}
+      pending: ${{ steps.plan.outputs.pending }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
         with:
           # mise.toml's min_version; the action otherwise takes the newest release older than 24 h.
           version: 2026.11.16
       - id: plan
         env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
-        run: mise run release:plan
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise run ver status --github-output "$GITHUB_OUTPUT"
 
   package:
     name: signd.pkg (macOS)
     needs: plan
-    if: needs.plan.outputs.build == 'true'
+    if: >-
+      (needs.plan.outputs.pending == 'true' && (github.event_name == 'push' || inputs.publish)) ||
+      (github.event_name == 'workflow_dispatch' && !inputs.publish)
     # GitHub-hosted macOS 27 with Xcode 27, as CI builds the package.
     runs-on: xcode-27
     environment: release
     timeout-minutes: 30
     permissions:
-      contents: write # stages assets onto a draft release and publishes it through verctl
+      contents: write # verctl release opens the draft, uploads assets and publishes it
       id-token: write # the OIDC token 1Password checks before it releases the signing set, and Sigstore signs the attestation with
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.plan.outputs.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
         with:
@@ -130,11 +130,8 @@ jobs:
           subject-path: build/signd.pkg
       - if: github.event_name == 'push' || inputs.publish
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise run release:stage
-      - if: github.event_name == 'push' || inputs.publish
-        env:
           GITHUB_TOKEN: ${{ github.token }}
+          VERCTL_ASSETS_DIR: build
           VERCTL_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: mise run ver release
       - if: github.event_name == 'workflow_dispatch' && !inputs.publish
@@ -180,7 +177,7 @@ jobs:
       - name: Dispatch the bump
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: v${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
           TAP: homebrew-tap
         run: >-
           gh api "repos/${GITHUB_REPOSITORY_OWNER}/${TAP}/dispatches"

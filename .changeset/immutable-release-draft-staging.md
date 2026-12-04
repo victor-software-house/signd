@@ -2,5 +2,5 @@
 signd: patch
 ---
 
-The release job now adds macOS files to a draft release before publishing.
-That lets locked releases keep every file.
+Declare `signd.pkg`, `Signd.app.zip`, and `signd.mobileconfig` in `.ctl/ver.yaml`.
+`verctl` now uploads each file to a draft release before publishing.
