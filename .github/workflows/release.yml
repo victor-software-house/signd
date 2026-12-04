@@ -88,7 +88,7 @@ jobs:
     if: >-
       !cancelled() && (
         (needs.plan.result == 'success' && needs.plan.outputs.pending == 'true' && (github.event_name == 'push' || inputs.publish)) ||
-        (github.event_name == 'workflow_dispatch' && !inputs.publish)
+        (github.event_name == 'workflow_dispatch' && !inputs.publish && (needs.plan.result == 'success' || needs.plan.result == 'skipped'))
       )
     # GitHub-hosted macOS 27 with Xcode 27, as CI builds the package.
     runs-on: xcode-27
