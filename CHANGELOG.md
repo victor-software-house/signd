@@ -1,5 +1,10 @@
 # Changelog
 
+## signd 0.0.26
+
+- Declare `signd.pkg`, `Signd.app.zip`, and `signd.mobileconfig` in `.ctl/ver.yaml`.
+  `verctl` now uploads each file to a draft release before publishing ([`61eb49e`](https://github.com/victor-software-house/signd/commit/61eb49e3fa7207bb5c01bddeb3603e9257ef8647)).
+
 ## signd 0.0.25
 
 - Wrapped keys and backup tokens now use hybrid `P-256` and `ML-KEM-1024` Secure Enclave encryption.
