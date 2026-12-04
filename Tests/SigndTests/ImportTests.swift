@@ -79,7 +79,8 @@ let unencryptedFormats = [
         }
         #expect(key.publicKey.blob == file.publicBlob)
         if format.name.hasPrefix("openssh") { #expect(comment == "the comment") }
-        _ = try SoftwareSigner(key).sign(Data("data".utf8), flags: [])
+        let flags: SignFlags = if case .rsa = key { .rsaSHA256 } else { [] }
+        _ = try SoftwareSigner(key).sign(Data("data".utf8), flags: flags)
     }
 
     @Test func readsAnEd25519PKCS8Key() throws {
