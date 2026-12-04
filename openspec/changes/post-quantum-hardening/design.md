@@ -90,7 +90,8 @@ Stdout stays unchanged for public keys and `--json`.
 ## Risks
 
 - Switching to hybrid sealing never protects classical ciphertexts already captured from CloudKit before the upgrade.
-  Step 4 above rotates the 1Password backup token and previously shared SSH keys to close that exposure.
+  Cutover steps 3 and 4 rotate the backup token and previously shared SSH keys.
+  Any key kept unrotated stays exposed and is noted as accepted risk.
 - Keychain items grow by about 3.5 KiB per wrapped key (1,833-byte handle plus 1,568-byte ciphertext).
   Hardware tests verify that items save and unlock fast on Apple silicon.
 - Any old client that sends no RSA SHA-2 agent flags can no longer sign with RSA keys.
