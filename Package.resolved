@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tuist/Noora.git",
       "state" : {
-        "revision" : "78365fd50a0099177d66c72d5a8e034e02c0e2c2",
-        "version" : "0.57.7"
+        "revision" : "0e13843713b48cdb83f850b4838e59be6c0f3e93",
+        "version" : "0.57.9"
       }
     },
     {
