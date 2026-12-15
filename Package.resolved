@@ -123,8 +123,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/victor-software-house/swift-onepassword.git",
       "state" : {
-        "revision" : "a37efc932e0d0743db2634cfab57fc6ace8bb8ed",
-        "version" : "0.0.4"
+        "revision" : "64a940c65d4467ed8d1d1cbc04b7d8cb2ee4b86d",
+        "version" : "0.0.5"
       }
     },
     {
