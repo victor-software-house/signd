@@ -3,15 +3,15 @@
 lockfile_version = 4
 
 [[tools."aqua:yonaskolb/XcodeGen"]]
-version = "2.47.0"
+version = "2.49.1"
 backend = "aqua:yonaskolb/XcodeGen"
-specifiers = ["2.47.0"]
+specifiers = ["2.49.1"]
 
 [tools."aqua:yonaskolb/XcodeGen"."platforms.macos-arm64"]
-checksum = "sha256:6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd"
+checksum = "sha256:85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
 checksum_source = "mise-versions"
-url = "https://github.com/yonaskolb/XcodeGen/releases/download/2.47.0/xcodegen.zip"
-url_api = "https://api.github.com/repos/yonaskolb/XcodeGen/releases/assets/759233409"
+url = "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+url_api = "https://api.github.com/repos/yonaskolb/XcodeGen/releases/assets/862487951"
 
 [[tools."github:victor-software-house/qctl"]]
 version = "0.7.0"
