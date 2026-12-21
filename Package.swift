@@ -18,7 +18,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", exact: "2.105.2"),
-        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1"),
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.4.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-asn1.git", exact: "1.7.5"),
         .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.21.2"),
